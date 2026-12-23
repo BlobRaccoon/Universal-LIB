@@ -21,7 +21,22 @@ FetchContent_Declare(
     GIT_TAG 5dfc8546954ce3b3198132ab13fddb89ee92cdd7
     GIT_SHALLOW TRUE
 )
-FetchContent_MakeAvailable(dobby)
+FetchContent_GetProperties(dobby)
+if (NOT dobby_POPULATED)
+    FetchContent_Populate(dobby)
+    # Dobby's upstream AArch64 bridge uses Mach-O page relocations; emit ELF relocations for Android.
+    set(DOBBY_ARM64_BRIDGE
+        "${dobby_SOURCE_DIR}/source/TrampolineBridge/ClosureTrampolineBridge/arm64/closure_bridge_arm64.asm")
+    file(READ "${DOBBY_ARM64_BRIDGE}" DOBBY_ARM64_BRIDGE_SOURCE)
+    string(REPLACE "cdecl(common_closure_bridge_handler)@PAGEOFF"
+                   ":lo12:cdecl(common_closure_bridge_handler)"
+                   DOBBY_ARM64_BRIDGE_SOURCE "${DOBBY_ARM64_BRIDGE_SOURCE}")
+    string(REPLACE "cdecl(common_closure_bridge_handler)@PAGE"
+                   "cdecl(common_closure_bridge_handler)"
+                   DOBBY_ARM64_BRIDGE_SOURCE "${DOBBY_ARM64_BRIDGE_SOURCE}")
+    file(WRITE "${DOBBY_ARM64_BRIDGE}" "${DOBBY_ARM64_BRIDGE_SOURCE}")
+endif()
+add_subdirectory("${dobby_SOURCE_DIR}" "${dobby_BINARY_DIR}")
 
 FetchContent_Declare(
     openxr_headers

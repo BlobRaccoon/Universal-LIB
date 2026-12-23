@@ -911,8 +911,8 @@ bool install_gipa_hook(void* handle) {
     if (!target) return false;
     bool expected = false;
     if (!gGipaHooked.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return true;
-    const int status = DobbyHook(target, reinterpret_cast<dobby_dummy_func_t>(hook_gipa),
-                                 reinterpret_cast<dobby_dummy_func_t*>(&gOriginalGipa));
+    const int status = DobbyHook(target, reinterpret_cast<void*>(hook_gipa),
+                                 reinterpret_cast<void**>(&gOriginalGipa));
     if (status != 0) {
         gGipaHooked.store(false, std::memory_order_release);
         report("CANNOT RUN: hooking OpenXR failed (%d)", status);

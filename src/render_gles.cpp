@@ -45,7 +45,7 @@ bool GlesRenderer::create_surface(GlesSurface& surface, uint32_t width, uint32_t
                                   char* error, size_t errorSize) {
     XrSwapchainCreateInfo info{};
     info.type = XR_TYPE_SWAPCHAIN_CREATE_INFO;
-    info.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+    info.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
     info.format = format_;
     info.sampleCount = 1;
     info.width = width;

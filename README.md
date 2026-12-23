@@ -16,7 +16,9 @@ An FPS overlay for Quest games that use OpenXR, built as an arm64-v8a Scotland2 
 
 - A game already patched with Scotland2 that loads `early_mods`
 - The game uses `libopenxr_loader.so`
-- The headset runtime supports `XR_KHR_android_surface_swapchain`
+- For Vulkan sessions or `renderer=surface`, the headset runtime supports
+  `XR_KHR_android_surface_swapchain`; the experimental GLES renderer does not
+  require that extension
 - ADB on your computer
 
 VrApi games are not supported.

@@ -558,7 +558,7 @@ void create_overlay_resources(XrSession session) {
         return;
     }
     if (gPanelReady) clear_overlay_error();
-    report("Overlay surfaces and view space ready");
+    report("Overlay swapchains and view space ready");
 }
 
 void capture_action_state(XrAction action, float value) {

@@ -40,9 +40,15 @@ if (NOT dobby_POPULATED)
     set(DOBBY_COMMON_HEADER "${dobby_SOURCE_DIR}/source/dobby/common.h")
     file(READ "${DOBBY_COMMON_HEADER}" DOBBY_COMMON_SOURCE)
     string(REPLACE "#include \"common/os_arch_features.h\""
-                   "#include \"PlatformUnifiedInterface/platform.h\"\n#include \"common/os_arch_features.h\""
+                   "#include \"PlatformUnifiedInterface/platform.h\""
                    DOBBY_COMMON_SOURCE "${DOBBY_COMMON_SOURCE}")
     file(WRITE "${DOBBY_COMMON_HEADER}" "${DOBBY_COMMON_SOURCE}")
+
+    set(DOBBY_PLATFORM_HEADER
+        "${dobby_SOURCE_DIR}/source/PlatformUnifiedInterface/platform.h")
+    file(READ "${DOBBY_PLATFORM_HEADER}" DOBBY_PLATFORM_SOURCE)
+    string(APPEND DOBBY_PLATFORM_SOURCE "\n#include \"common/os_arch_features.h\"\n")
+    file(WRITE "${DOBBY_PLATFORM_HEADER}" "${DOBBY_PLATFORM_SOURCE}")
 
     set(DOBBY_LINUX_RUNTIME
         "${dobby_SOURCE_DIR}/source/Backend/UserMode/PlatformUtil/Linux/ProcessRuntime.cc")

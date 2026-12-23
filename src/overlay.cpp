@@ -27,6 +27,8 @@
 #include <cstdarg>
 #include <unistd.h>
 
+#include "core.h"
+
 namespace {
 
 constexpr char kLogTag[] = "UniversalLIB";
@@ -1008,31 +1010,11 @@ void* watch(void*) {
     return nullptr;
 }
 
-void install_hooks() {
-    static std::once_flag once;
-    std::call_once(once, [] {
-        report("Universal LIB 1.0.5 loaded");
-        try_hook();
-        pthread_t worker{};
-        if (pthread_create(&worker, nullptr, watch, nullptr) == 0) pthread_detach(worker);
-    });
-}
-
-__attribute__((constructor)) void on_load() {
-    install_hooks();
-}
-
 }  // namespace
 
-// Scotland2 entry points
-struct CModInfo {
-    const char* id;
-    const char* version;
-    unsigned long long version_long;
-};
-extern "C" __attribute__((visibility("default"))) void setup(CModInfo* info) {
-    info->id = "universal-lib";
-    info->version = "1.0.5";
-    info->version_long = 5;
+void start_openxr_hooks() {
+    report("Universal LIB 1.1.0 loaded");
+    try_hook();
+    pthread_t worker{};
+    if (pthread_create(&worker, nullptr, watch, nullptr) == 0) pthread_detach(worker);
 }
-extern "C" __attribute__((visibility("default"))) void load() { install_hooks(); }

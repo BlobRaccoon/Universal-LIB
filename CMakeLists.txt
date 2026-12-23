@@ -77,7 +77,11 @@ if (NOT openxr_headers_POPULATED)
     FetchContent_Populate(openxr_headers)
 endif()
 
-add_library(universal_lib SHARED src/overlay.cpp)
+add_library(universal_lib SHARED
+    src/core.cpp
+    src/entry_sl2.cpp
+    src/overlay.cpp
+)
 target_include_directories(universal_lib PRIVATE "${openxr_headers_SOURCE_DIR}/include")
 target_compile_definitions(universal_lib PRIVATE
     XR_USE_PLATFORM_ANDROID

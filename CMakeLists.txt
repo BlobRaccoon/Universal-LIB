@@ -79,7 +79,11 @@ endif()
 
 add_library(universal_lib SHARED src/overlay.cpp)
 target_include_directories(universal_lib PRIVATE "${openxr_headers_SOURCE_DIR}/include")
-target_compile_definitions(universal_lib PRIVATE XR_USE_PLATFORM_ANDROID)
+target_compile_definitions(universal_lib PRIVATE
+    XR_USE_PLATFORM_ANDROID
+    XR_USE_GRAPHICS_API_OPENGL_ES
+    XR_USE_GRAPHICS_API_VULKAN
+)
 target_compile_options(universal_lib PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(universal_lib PRIVATE dobby_static android log dl)
 set_target_properties(universal_lib PROPERTIES OUTPUT_NAME "universal_lib")

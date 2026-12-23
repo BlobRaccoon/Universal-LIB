@@ -15,9 +15,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cerrno>
 #include <fstream>
+#include <fcntl.h>
 #include <mutex>
 #include <pthread.h>
+#include <sys/stat.h>
+#include <vector>
+#include <cstdarg>
 #include <unistd.h>
 
 namespace {
@@ -32,19 +37,23 @@ constexpr size_t kMaxLayers = 64;
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, kLogTag, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, kLogTag, __VA_ARGS__)
 
+void report(const char* format, ...);
+
 void log_xr(const char* operation, XrResult result) {
     LOGE("%s failed: XrResult=%d", operation, static_cast<int>(result));
+    report("ERROR: %s failed: XrResult=%d", operation, static_cast<int>(result));
 }
 
 struct Config {
-    float x = 0.78F;
-    float y = 0.91F;
-    float widthMeters = 0.44F;
+    float x = 0.5F;
+    float y = 0.5F;
+    float widthMeters = 0.52F;
     uint32_t updateMs = 250;
     bool visible = true;
 };
 
 enum class Button : uint8_t { None, Grip, Trigger };
+enum class GraphicsApi : uint8_t { Unknown, OpenGLES, Vulkan };
 struct ActionSlot {
     XrAction action = XR_NULL_HANDLE;
     Button button = Button::None;
@@ -59,22 +68,34 @@ std::mutex gActionMutex;
 std::array<ActionSlot, 128> gActions{};
 bool gComboLatched = false;
 JavaVM* gJavaVm = nullptr;
-jobject gActivity = nullptr;
-char gConfigPath[512] = {};
+std::atomic<bool> gInstanceSeen{false};
+bool gCounterHasImage = false;
+bool gPanelHasImage = false;
+char gDataDir[384] = {};
+char gOverlayError[160] = "NONE";
+std::mutex gStatusMutex;
+std::atomic<GraphicsApi> gGraphicsApi{GraphicsApi::Unknown};
 XrInstance gInstance = XR_NULL_HANDLE;
 XrSession gSession = XR_NULL_HANDLE;
-XrSwapchain gOverlaySwapchain = XR_NULL_HANDLE;
+XrSwapchain gCounterSwapchain = XR_NULL_HANDLE;
+XrSwapchain gPanelSwapchain = XR_NULL_HANDLE;
 XrSpace gViewSpace = XR_NULL_HANDLE;
-ANativeWindow* gWindow = nullptr;
-uint32_t gSurfaceWidth = 512;
-uint32_t gSurfaceHeight = 160;
+ANativeWindow* gCounterWindow = nullptr;
+ANativeWindow* gPanelWindow = nullptr;
+constexpr uint32_t kCounterWidth = 384;
+constexpr uint32_t kCounterHeight = 96;
+constexpr uint32_t kPanelWidth = 768;
+constexpr uint32_t kPanelHeight = 384;
 float gRefreshRate = 90.0F;
 XrTime gPreviousDisplayTime = 0;
 std::array<double, kHistorySize> gFrameTimes{};
 uint32_t gFrameCount = 0;
 uint32_t gFrameCursor = 0;
 uint64_t gLastDrawNs = 0;
-bool gOverlayReady = false;
+uint64_t gPanelLastDrawNs = 0;
+bool gCounterReady = false;
+bool gPanelReady = false;
+bool gLayerLimitReported = false;
 
 PFN_xrGetInstanceProcAddr gOriginalGipa = nullptr;
 PFN_xrCreateInstance gOriginalCreateInstance = nullptr;
@@ -117,111 +138,95 @@ bool has_extension(const XrInstanceCreateInfo* info, const char* extension) {
     return false;
 }
 
-JNIEnv* current_env(bool attach) {
-    if (!gJavaVm) return nullptr;
-    JNIEnv* env = nullptr;
-    const jint status = gJavaVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
-    if (status == JNI_OK) return env;
-    if (!attach || status != JNI_EDETACHED) return nullptr;
-    if (gJavaVm->AttachCurrentThread(&env, nullptr) != JNI_OK) return nullptr;
-    return env;
+// App-private external folder, derived from the package name.
+const char* data_dir() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        char name[256] = {};
+        std::ifstream cmd("/proc/self/cmdline");
+        cmd.getline(name, sizeof(name), '\0');
+        if (char* colon = std::strchr(name, ':')) *colon = '\0';
+        char base[320];
+        std::snprintf(base, sizeof(base), "/sdcard/Android/data/%s", name);
+        mkdir(base, 0770);
+        std::snprintf(gDataDir, sizeof(gDataDir), "%s/files", base);
+        mkdir(gDataDir, 0770);
+    });
+    return gDataDir;
 }
 
-void set_config_path_from_activity() {
-    JNIEnv* env = current_env(false);
-    if (!env || !gActivity) return;
-    jclass activityClass = env->GetObjectClass(gActivity);
-    if (!activityClass) return;
-    jmethodID getExternalFilesDir =
-        env->GetMethodID(activityClass, "getExternalFilesDir", "(Ljava/lang/String;)Ljava/io/File;");
-    if (!getExternalFilesDir) {
-        env->ExceptionClear();
-        env->DeleteLocalRef(activityClass);
-        return;
+// Writes why the overlay is or is not working to logcat and a text file.
+void report(const char* format, ...) {
+    char message[384];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(message, sizeof(message), format, args);
+    va_end(args);
+    LOGI("STATUS: %s", message);
+    std::lock_guard<std::mutex> lock(gStatusMutex);
+    if (std::strncmp(message, "CANNOT RUN", 10) == 0 ||
+        std::strncmp(message, "STOPPED", 7) == 0 ||
+        std::strncmp(message, "ERROR", 5) == 0) {
+        std::snprintf(gOverlayError, sizeof(gOverlayError), "%s", message);
     }
-    jobject file = env->CallObjectMethod(gActivity, getExternalFilesDir, nullptr);
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        file = nullptr;
+    static int statusFd = -1;
+    if (statusFd < 0) {
+        char path[448];
+        std::snprintf(path, sizeof(path), "%s/universal-lib-status.txt", data_dir());
+        statusFd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0660);
     }
-    if (file) {
-        jclass fileClass = env->GetObjectClass(file);
-        jmethodID getAbsolutePath = env->GetMethodID(fileClass, "getAbsolutePath", "()Ljava/lang/String;");
-        if (getAbsolutePath) {
-            auto path = static_cast<jstring>(env->CallObjectMethod(file, getAbsolutePath));
-            if (!env->ExceptionCheck() && path) {
-                const char* utf = env->GetStringUTFChars(path, nullptr);
-                if (utf) {
-                    std::snprintf(gConfigPath, sizeof(gConfigPath), "%s/universal-lib.ini", utf);
-                    env->ReleaseStringUTFChars(path, utf);
-                }
-                env->DeleteLocalRef(path);
-            } else {
-                env->ExceptionClear();
-            }
+    if (statusFd >= 0) {
+        const size_t length = std::strlen(message);
+        const ssize_t written = write(statusFd, message, length);
+        if (written == static_cast<ssize_t>(length)) {
+            static constexpr char newline = '\n';
+            const ssize_t newlineWritten = write(statusFd, &newline, sizeof(newline));
+            if (newlineWritten != 1) LOGE("Status file newline write failed: %d", errno);
         } else {
-            env->ExceptionClear();
+            LOGE("Status file write failed: %d", errno);
         }
-        env->DeleteLocalRef(fileClass);
-        env->DeleteLocalRef(file);
+    } else {
+        LOGE("Could not open status file in %s: %d", data_dir(), errno);
     }
-    env->DeleteLocalRef(activityClass);
+}
+
+void clear_overlay_error() {
+    std::lock_guard<std::mutex> lock(gStatusMutex);
+    std::snprintf(gOverlayError, sizeof(gOverlayError), "NONE");
 }
 
 void load_config() {
-    if (gConfigPath[0] == '\0') {
-        std::snprintf(gConfigPath, sizeof(gConfigPath), "%s",
-                      "/sdcard/Universal-LIB/universal-lib.ini");
-    }
-    std::ifstream input(gConfigPath);
+    char path[448];
+    std::snprintf(path, sizeof(path), "%s/universal-lib.ini", data_dir());
+    std::ifstream input(path);
     if (!input) {
-        std::ofstream output(gConfigPath);
-        if (output) {
-            output << "x=0.78\ny=0.91\nwidth_m=0.44\nupdate_ms=250\nvisible=1\n";
-        } else {
-            LOGW("Could not create config file at %s", gConfigPath);
-        }
-        gVisible.store(gConfig.visible, std::memory_order_relaxed);
-        return;
+        std::ofstream output(path);
+        output << "x=0.5\ny=0.5\nwidth_m=0.52\nupdate_ms=250\nvisible=1\n";
     }
     char line[256];
-    while (input.getline(line, sizeof(line))) {
+    while (input && input.getline(line, sizeof(line))) {
         char* equals = std::strchr(line, '=');
         if (!equals) continue;
         *equals++ = '\0';
-        if (std::strcmp(line, "x") == 0) gConfig.x = std::strtof(equals, nullptr);
-        else if (std::strcmp(line, "y") == 0) gConfig.y = std::strtof(equals, nullptr);
-        else if (std::strcmp(line, "width_m") == 0) gConfig.widthMeters = std::strtof(equals, nullptr);
-        else if (std::strcmp(line, "update_ms") == 0) {
-            const long value = std::strtol(equals, nullptr, 10);
-            gConfig.updateMs = static_cast<uint32_t>(std::clamp(value, 16L, 5000L));
-        } else if (std::strcmp(line, "visible") == 0) {
-            gConfig.visible = std::strtol(equals, nullptr, 10) != 0;
-        }
+        const float number = std::strtof(equals, nullptr);
+        if (!std::isfinite(number)) continue;
+        if (std::strcmp(line, "x") == 0) gConfig.x = std::clamp(number, 0.0F, 1.0F);
+        else if (std::strcmp(line, "y") == 0) gConfig.y = std::clamp(number, 0.0F, 1.0F);
+        else if (std::strcmp(line, "width_m") == 0) gConfig.widthMeters = std::clamp(number, 0.1F, 1.5F);
+        else if (std::strcmp(line, "update_ms") == 0)
+            gConfig.updateMs = static_cast<uint32_t>(std::clamp(number, 16.0F, 5000.0F));
+        else if (std::strcmp(line, "visible") == 0) gConfig.visible = number != 0.0F;
     }
-    gConfig.x = std::clamp(gConfig.x, 0.0F, 1.0F);
-    gConfig.y = std::clamp(gConfig.y, 0.0F, 1.0F);
-    gConfig.widthMeters = std::clamp(gConfig.widthMeters, 0.1F, 1.5F);
     gVisible.store(gConfig.visible, std::memory_order_relaxed);
 }
 
-void save_activity_from_create_info(const XrInstanceCreateInfo* info) {
-    if (!info) return;
-    const auto* node = reinterpret_cast<const XrBaseInStructure*>(info->next);
-    while (node) {
+void save_vm(const XrInstanceCreateInfo* info) {
+    auto* node = info ? static_cast<const XrBaseInStructure*>(info->next) : nullptr;
+    for (; node; node = node->next) {
         if (node->type == XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR) {
-            const auto* androidInfo = reinterpret_cast<const XrInstanceCreateInfoAndroidKHR*>(node);
-            gJavaVm = static_cast<JavaVM*>(androidInfo->applicationVM);
-            JNIEnv* env = current_env(false);
-            if (env && androidInfo->applicationActivity) {
-                if (gActivity) env->DeleteGlobalRef(gActivity);
-                gActivity = env->NewGlobalRef(
-                    reinterpret_cast<jobject>(androidInfo->applicationActivity));
-                set_config_path_from_activity();
-            }
-            return;
+            gJavaVm = static_cast<JavaVM*>(
+                reinterpret_cast<const XrInstanceCreateInfoAndroidKHR*>(node)->applicationVM);
         }
-        node = node->next;
     }
 }
 
@@ -269,6 +274,23 @@ uint8_t glyph_row(char c, uint8_t row) {
         case 'L': { static constexpr uint8_t v[7] = {16,16,16,16,16,16,31}; return v[row]; }
         case 'O': { static constexpr uint8_t v[7] = {14,17,17,17,17,17,14}; return v[row]; }
         case 'W': { static constexpr uint8_t v[7] = {17,17,17,21,21,21,10}; return v[row]; }
+        case 'B': { static constexpr uint8_t v[7] = {30,17,17,30,17,17,30}; return v[row]; }
+        case 'C': { static constexpr uint8_t v[7] = {14,17,16,16,16,17,14}; return v[row]; }
+        case 'D': { static constexpr uint8_t v[7] = {28,18,17,17,17,18,28}; return v[row]; }
+        case 'G': { static constexpr uint8_t v[7] = {14,17,16,23,17,17,15}; return v[row]; }
+        case 'H': { static constexpr uint8_t v[7] = {17,17,17,31,17,17,17}; return v[row]; }
+        case 'I': { static constexpr uint8_t v[7] = {14,4,4,4,4,4,14}; return v[row]; }
+        case 'K': { static constexpr uint8_t v[7] = {17,18,20,24,20,18,17}; return v[row]; }
+        case 'N': { static constexpr uint8_t v[7] = {17,25,25,21,19,19,17}; return v[row]; }
+        case 'U': { static constexpr uint8_t v[7] = {17,17,17,17,17,17,14}; return v[row]; }
+        case 'V': { static constexpr uint8_t v[7] = {17,17,17,17,17,10,4}; return v[row]; }
+        case ':': { static constexpr uint8_t v[7] = {0,12,12,0,12,12,0}; return v[row]; }
+        case 'J': { static constexpr uint8_t v[7] = {7,2,2,2,2,18,12}; return v[row]; }
+        case 'Q': { static constexpr uint8_t v[7] = {14,17,17,17,21,18,13}; return v[row]; }
+        case 'T': { static constexpr uint8_t v[7] = {31,4,4,4,4,4,4}; return v[row]; }
+        case 'X': { static constexpr uint8_t v[7] = {17,17,10,4,10,17,17}; return v[row]; }
+        case 'Y': { static constexpr uint8_t v[7] = {17,17,10,4,4,4,4}; return v[row]; }
+        case 'Z': { static constexpr uint8_t v[7] = {31,1,2,4,8,16,31}; return v[row]; }
         case '%': { static constexpr uint8_t v[7] = {17,2,4,8,17,0,0}; return v[row]; }
         case '.': { static constexpr uint8_t v[7] = {0,0,0,0,0,12,12}; return v[row]; }
         case '-': { static constexpr uint8_t v[7] = {0,0,0,31,0,0,0}; return v[row]; }
@@ -331,51 +353,110 @@ void toggle_from_actions() {
     const bool combo = grip && trigger;
     if (combo && !gComboLatched) {
         gVisible.store(!gVisible.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        gPanelLastDrawNs = 0;
     }
     gComboLatched = combo;
 }
 
-bool draw_overlay_if_due() {
-    if (!gOverlayReady || !gWindow || !gVisible.load(std::memory_order_relaxed)) return true;
-    const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count());
-    if (gLastDrawNs && now - gLastDrawNs < static_cast<uint64_t>(gConfig.updateMs) * 1000000ULL)
-        return true;
-    gLastDrawNs = now;
-
+bool draw_surface(ANativeWindow* window, bool detailed, char* failure, size_t failureSize) {
+    if (!window) {
+        std::snprintf(failure, failureSize, "surface unavailable");
+        return false;
+    }
     ANativeWindow_Buffer buffer{};
-    const int lockResult = ANativeWindow_lock(gWindow, &buffer, nullptr);
+    const int lockResult = ANativeWindow_lock(window, &buffer, nullptr);
     if (lockResult != 0) {
-        LOGE("ANativeWindow_lock failed: %d", lockResult);
+        std::snprintf(failure, failureSize, "surface lock failed (%d)", lockResult);
         return false;
     }
     if (buffer.format != WINDOW_FORMAT_RGBA_8888 && buffer.format != WINDOW_FORMAT_RGBX_8888) {
-        ANativeWindow_unlockAndPost(gWindow);
-        LOGE("Unsupported Surface buffer format: %d", buffer.format);
+        std::snprintf(failure, failureSize, "unsupported pixel format (%d)", buffer.format);
+        ANativeWindow_unlockAndPost(window);
         return false;
     }
     for (int y = 0; y < buffer.height; ++y) {
         auto* row = static_cast<uint32_t*>(buffer.bits) + y * buffer.stride;
         for (int x = 0; x < buffer.width; ++x) row[x] = 0xB9000000U;
     }
-    char text[48];
     const double averageMs = average_frame_ms();
     const double currentMs = latest_frame_ms();
     const double low = one_percent_low();
     const float fps = averageMs > 0.0 ? static_cast<float>(1000.0 / averageMs) : 0.0F;
-    const int scale = std::max(1, buffer.width / 180);
-    const int left = 14;
-    const int top = std::max(8, (buffer.height - 21 * scale) / 2);
-    std::snprintf(text, sizeof(text), "FPS %.1f", fps);
-    draw_text(&buffer, left, top, text, scale, rate_color(fps));
-    std::snprintf(text, sizeof(text), "FRAME %.1FMS", currentMs);
-    draw_text(&buffer, left, top + 8 * scale, text, scale, frame_color(currentMs));
-    std::snprintf(text, sizeof(text), "1%% LOW %.1F", low);
-    draw_text(&buffer, left, top + 16 * scale, text, scale, rate_color(static_cast<float>(low)));
-    const int postResult = ANativeWindow_unlockAndPost(gWindow);
+    char text[192];
+    if (!detailed) {
+        std::snprintf(text, sizeof(text), "FPS %.1F", fps);
+        draw_text(&buffer, 10, 10, text, 2, rate_color(fps));
+    } else {
+        const char* graphics = "UNKNOWN";
+        switch (gGraphicsApi.load(std::memory_order_relaxed)) {
+            case GraphicsApi::OpenGLES: graphics = "OPENGL ES"; break;
+            case GraphicsApi::Vulkan: graphics = "VULKAN"; break;
+            case GraphicsApi::Unknown: break;
+        }
+        char error[sizeof(gOverlayError)];
+        {
+            std::lock_guard<std::mutex> lock(gStatusMutex);
+            std::snprintf(error, sizeof(error), "%s", gOverlayError);
+        }
+        for (char* c = error; *c; ++c) {
+            if (*c >= 'a' && *c <= 'z') *c = static_cast<char>(*c - 'a' + 'A');
+        }
+        const int scale = 4;
+        constexpr int left = 24;
+        constexpr int rowGap = 48;
+        draw_text(&buffer, left, 16, "UNIVERSAL LIB", scale, {255, 255, 255});
+        std::snprintf(text, sizeof(text), "FPS %.1F", fps);
+        draw_text(&buffer, left, 16 + rowGap, text, scale, rate_color(fps));
+        std::snprintf(text, sizeof(text), "FRAME %.1FMS", currentMs);
+        draw_text(&buffer, left, 16 + rowGap * 2, text, scale, frame_color(currentMs));
+        std::snprintf(text, sizeof(text), "1%% LOW %.1F", low);
+        draw_text(&buffer, left, 16 + rowGap * 3, text, scale,
+                  rate_color(static_cast<float>(low)));
+        std::snprintf(text, sizeof(text), "GRAPHICS: %s", graphics);
+        draw_text(&buffer, left, 16 + rowGap * 4, text, scale, {220, 230, 255});
+        const bool ready = gCounterReady && gPanelReady;
+        std::snprintf(text, sizeof(text), "STATUS: %s", ready ? "READY" : "OFF");
+        draw_text(&buffer, left, 16 + rowGap * 5, text, scale,
+                  ready ? Color{60, 230, 90} : Color{255, 65, 65});
+        std::snprintf(text, sizeof(text), "ERROR: %.24s", error);
+        draw_text(&buffer, left, 16 + rowGap * 6, text, scale,
+                  std::strcmp(error, "NONE") == 0 ? Color{180, 190, 200} : Color{255, 65, 65});
+    }
+    const int postResult = ANativeWindow_unlockAndPost(window);
     if (postResult != 0) {
-        LOGE("ANativeWindow_unlockAndPost failed: %d", postResult);
+        std::snprintf(failure, failureSize, "surface post failed (%d)", postResult);
         return false;
+    }
+    return true;
+}
+
+bool draw_overlay_if_due(char* failure, size_t failureSize) {
+    if (!gCounterReady) return true;
+    const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+    const uint64_t updateInterval = static_cast<uint64_t>(gConfig.updateMs) * 1000000ULL;
+    if (!gLastDrawNs || now - gLastDrawNs >= updateInterval) {
+        if (!draw_surface(gCounterWindow, false, failure, failureSize)) {
+            char counterFailure[128];
+            std::snprintf(counterFailure, sizeof(counterFailure), "%s", failure);
+            std::snprintf(failure, failureSize, "FPS counter: %.120s", counterFailure);
+            return false;
+        }
+        gCounterHasImage = true;
+        gLastDrawNs = now;
+    }
+    if (gVisible.load(std::memory_order_relaxed) && gPanelReady &&
+        (!gPanelLastDrawNs || now - gPanelLastDrawNs >= updateInterval)) {
+        if (!draw_surface(gPanelWindow, true, failure, failureSize)) {
+            char panelFailure[160];
+            std::snprintf(panelFailure, sizeof(panelFailure), "Status window: %.120s", failure);
+            gPanelReady = false;
+            gPanelHasImage = false;
+            report("STOPPED: could not draw status window: %s", panelFailure);
+            return true;
+        }
+        gPanelHasImage = true;
+        gPanelLastDrawNs = now;
     }
     return true;
 }
@@ -383,10 +464,12 @@ bool draw_overlay_if_due() {
 void load_instance_functions(XrInstance instance) {
     auto lookup = [instance](const char* name, PFN_xrVoidFunction* function) {
         const XrResult result = gOriginalGipa(instance, name, function);
-        if (XR_FAILED(result)) log_xr(name, result);
+        if (XR_FAILED(result)) LOGW("%s unavailable: %d", name, result);
         return XR_SUCCEEDED(result);
     };
     PFN_xrVoidFunction function = nullptr;
+    gCreateAndroidSurfaceSwapchain = nullptr;
+    gGetRefreshRate = nullptr;
     if (lookup("xrPathToString", &function)) gPathToString = reinterpret_cast<PFN_xrPathToString>(function);
     if (lookup("xrCreateReferenceSpace", &function))
         gCreateReferenceSpace = reinterpret_cast<PFN_xrCreateReferenceSpace>(function);
@@ -401,85 +484,106 @@ void load_instance_functions(XrInstance instance) {
 }
 
 void destroy_overlay_resources() {
-    gOverlayReady = false;
-    if (gWindow) {
-        ANativeWindow_release(gWindow);
-        gWindow = nullptr;
+    gCounterReady = false;
+    gPanelReady = false;
+    gCounterHasImage = false;
+    gPanelHasImage = false;
+    if (gCounterWindow) ANativeWindow_release(gCounterWindow);
+    if (gPanelWindow) ANativeWindow_release(gPanelWindow);
+    gCounterWindow = nullptr;
+    gPanelWindow = nullptr;
+    if (gCounterSwapchain != XR_NULL_HANDLE && gDestroySwapchain) {
+        const XrResult result = gDestroySwapchain(gCounterSwapchain);
+        if (XR_FAILED(result)) log_xr("xrDestroySwapchain(counter)", result);
     }
+    if (gPanelSwapchain != XR_NULL_HANDLE && gDestroySwapchain) {
+        const XrResult result = gDestroySwapchain(gPanelSwapchain);
+        if (XR_FAILED(result)) log_xr("xrDestroySwapchain(status)", result);
+    }
+    gCounterSwapchain = XR_NULL_HANDLE;
+    gPanelSwapchain = XR_NULL_HANDLE;
     if (gViewSpace != XR_NULL_HANDLE && gDestroySpace) {
         const XrResult result = gDestroySpace(gViewSpace);
         if (XR_FAILED(result)) log_xr("xrDestroySpace", result);
     }
     gViewSpace = XR_NULL_HANDLE;
-    if (gOverlaySwapchain != XR_NULL_HANDLE && gDestroySwapchain) {
-        const XrResult result = gDestroySwapchain(gOverlaySwapchain);
-        if (XR_FAILED(result)) log_xr("xrDestroySwapchain", result);
+}
+
+bool create_surface_swapchain(XrSession session, uint32_t width, uint32_t height,
+                              XrSwapchain* swapchain, ANativeWindow** window,
+                              const char* label) {
+    XrSwapchainCreateInfo swapchainInfo{};
+    swapchainInfo.type = XR_TYPE_SWAPCHAIN_CREATE_INFO;
+    swapchainInfo.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+    swapchainInfo.width = width;
+    swapchainInfo.height = height;
+    jobject surface = nullptr;
+    XrResult result = gCreateAndroidSurfaceSwapchain(session, &swapchainInfo,
+                                                     swapchain, &surface);
+    if (XR_FAILED(result) || !surface) {
+        if (XR_SUCCEEDED(result)) result = XR_ERROR_RUNTIME_FAILURE;
+        report("CANNOT RUN: %s surface creation failed, XrResult=%d", label, result);
+        return false;
     }
-    gOverlaySwapchain = XR_NULL_HANDLE;
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    if (gJavaVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        attached = gJavaVm->AttachCurrentThread(&env, nullptr) == JNI_OK;
+        if (!attached) env = nullptr;
+    }
+    // The runtime owns the returned reference, so it is not deleted here.
+    if (env) *window = ANativeWindow_fromSurface(env, surface);
+    if (attached) gJavaVm->DetachCurrentThread();
+    if (!*window ||
+        ANativeWindow_setBuffersGeometry(*window, static_cast<int32_t>(width),
+                                         static_cast<int32_t>(height),
+                                         WINDOW_FORMAT_RGBA_8888) != 0) {
+        report("CANNOT RUN: could not configure %s Android surface", label);
+        if (*window) {
+            ANativeWindow_release(*window);
+            *window = nullptr;
+        }
+        if (*swapchain != XR_NULL_HANDLE && gDestroySwapchain) {
+            const XrResult destroyResult = gDestroySwapchain(*swapchain);
+            if (XR_FAILED(destroyResult)) log_xr("xrDestroySwapchain(surface setup)", destroyResult);
+        }
+        *swapchain = XR_NULL_HANDLE;
+        return false;
+    }
+    return true;
 }
 
 void create_overlay_resources(XrSession session) {
-    if (!gSurfaceExtensionEnabled.load(std::memory_order_relaxed)) {
-        log_xr("XR_KHR_android_surface_swapchain not enabled", kExtensionUnavailable);
+    load_config();
+    if (!gSurfaceExtensionEnabled.load()) {
+        report("CANNOT RUN: runtime rejected XR_KHR_android_surface_swapchain");
         return;
     }
-    if (!gCreateAndroidSurfaceSwapchain || !gCreateReferenceSpace) {
-        log_xr("xrCreateSwapchainAndroidSurfaceKHR unavailable", kExtensionUnavailable);
+    if (!gCreateAndroidSurfaceSwapchain || !gCreateReferenceSpace || !gJavaVm) {
+        report("CANNOT RUN: required OpenXR functions or Java VM are missing");
         return;
     }
-    if (!gJavaVm || !gActivity) {
-        log_xr("Android VM/activity unavailable for surface", XR_ERROR_INITIALIZATION_FAILED);
-        return;
-    }
-    XrSwapchainCreateInfo swapchainInfo{};
-    swapchainInfo.type = XR_TYPE_SWAPCHAIN_CREATE_INFO;
-    swapchainInfo.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
-    swapchainInfo.format = WINDOW_FORMAT_RGBA_8888;
-    swapchainInfo.sampleCount = 1;
-    swapchainInfo.width = gSurfaceWidth;
-    swapchainInfo.height = gSurfaceHeight;
-    swapchainInfo.faceCount = 1;
-    swapchainInfo.arraySize = 1;
-    swapchainInfo.mipCount = 1;
-    jobject surface = nullptr;
-    XrResult result = gCreateAndroidSurfaceSwapchain(session, &swapchainInfo,
-                                                      &gOverlaySwapchain, &surface);
-    if (XR_FAILED(result) || !surface) {
-        if (XR_SUCCEEDED(result)) result = XR_ERROR_RUNTIME_FAILURE;
-        log_xr("xrCreateSwapchainAndroidSurfaceKHR", result);
-        return;
-    }
-    JNIEnv* env = current_env(true);
-    if (env) {
-        gWindow = ANativeWindow_fromSurface(env, surface);
-        env->DeleteLocalRef(surface);
-    }
-    if (!gWindow) {
-        log_xr("ANativeWindow_fromSurface", XR_ERROR_RUNTIME_FAILURE);
-        if (gDestroySwapchain) gDestroySwapchain(gOverlaySwapchain);
-        gOverlaySwapchain = XR_NULL_HANDLE;
-        return;
-    }
-    const int geometry = ANativeWindow_setBuffersGeometry(
-        gWindow, static_cast<int32_t>(gSurfaceWidth), static_cast<int32_t>(gSurfaceHeight),
-        WINDOW_FORMAT_RGBA_8888);
-    if (geometry != 0) {
-        LOGE("ANativeWindow_setBuffersGeometry failed: %d", geometry);
-        destroy_overlay_resources();
-        return;
+    if (!create_surface_swapchain(session, kCounterWidth, kCounterHeight,
+                                  &gCounterSwapchain, &gCounterWindow, "counter")) return;
+    gCounterReady = true;
+    if (!create_surface_swapchain(session, kPanelWidth, kPanelHeight,
+                                  &gPanelSwapchain, &gPanelWindow, "status")) {
+        gPanelReady = false;
+    } else {
+        gPanelReady = true;
     }
     XrReferenceSpaceCreateInfo spaceInfo{};
     spaceInfo.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO;
     spaceInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
     spaceInfo.poseInReferenceSpace.orientation.w = 1.0F;
-    result = gCreateReferenceSpace(session, &spaceInfo, &gViewSpace);
+    const XrResult result = gCreateReferenceSpace(session, &spaceInfo, &gViewSpace);
     if (XR_FAILED(result)) {
-        log_xr("xrCreateReferenceSpace(VIEW)", result);
+        report("CANNOT RUN: view space creation failed, XrResult=%d", result);
         destroy_overlay_resources();
         return;
     }
-    gOverlayReady = true;
-    load_config();
+    if (gPanelReady) clear_overlay_error();
+    report("Overlay surfaces and view space ready");
 }
 
 void capture_action_state(XrAction action, float value) {
@@ -501,10 +605,10 @@ void classify_binding(const XrActionSuggestedBinding& binding) {
         log_xr("xrPathToString(controller binding)", result);
         return;
     }
-    if (std::strncmp(path, "/user/hand/left/input/grip/", 27) != 0 &&
-        std::strncmp(path, "/user/hand/left/input/trigger/", 30) != 0) return;
-    const Button button = std::strncmp(path, "/user/hand/left/input/grip/", 27) == 0
-                              ? Button::Grip : Button::Trigger;
+    const bool squeeze = std::strstr(path, "/user/hand/left/input/squeeze") == path;
+    const bool trigger = std::strstr(path, "/user/hand/left/input/trigger") == path;
+    if (!squeeze && !trigger) return;
+    const Button button = squeeze ? Button::Grip : Button::Trigger;
     std::lock_guard<std::mutex> lock(gActionMutex);
     for (auto& slot : gActions) {
         if (slot.action == binding.action) {
@@ -558,12 +662,20 @@ XrResult XRAPI_CALL hook_suggest_bindings(
     return result;
 }
 
+bool is_left_or_any(XrPath subaction) {
+    if (subaction == XR_NULL_PATH) return true;
+    char path[XR_MAX_PATH_LENGTH] = {};
+    uint32_t length = 0;
+    return gPathToString &&
+           XR_SUCCEEDED(gPathToString(gInstance, subaction, sizeof(path), &length, path)) &&
+           std::strcmp(path, "/user/hand/left") == 0;
+}
+
 XrResult XRAPI_CALL hook_get_action_boolean(XrSession session,
                                              const XrActionStateGetInfo* getInfo,
                                              XrActionStateBoolean* state) {
     const XrResult result = gOriginalGetActionStateBoolean(session, getInfo, state);
-    if (XR_FAILED(result)) log_xr("xrGetActionStateBoolean", result);
-    if (XR_SUCCEEDED(result) && getInfo && state)
+    if (XR_SUCCEEDED(result) && getInfo && state && is_left_or_any(getInfo->subactionPath))
         capture_action_state(getInfo->action, state->isActive && state->currentState ? 1.0F : 0.0F);
     return result;
 }
@@ -572,44 +684,76 @@ XrResult XRAPI_CALL hook_get_action_float(XrSession session,
                                            const XrActionStateGetInfo* getInfo,
                                            XrActionStateFloat* state) {
     const XrResult result = gOriginalGetActionStateFloat(session, getInfo, state);
-    if (XR_FAILED(result)) log_xr("xrGetActionStateFloat", result);
-    if (XR_SUCCEEDED(result) && getInfo && state)
+    if (XR_SUCCEEDED(result) && getInfo && state && is_left_or_any(getInfo->subactionPath))
         capture_action_state(getInfo->action, state->isActive ? state->currentState : 0.0F);
     return result;
 }
 
 XrResult XRAPI_CALL hook_create_instance(const XrInstanceCreateInfo* createInfo,
                                           XrInstance* instance) {
-    const bool surfaceEnabled = has_extension(createInfo, kSurfaceExtension);
-    const XrResult result = gOriginalCreateInstance(createInfo, instance);
+    gInstanceSeen.store(true);
+    if (!createInfo) return gOriginalCreateInstance(createInfo, instance);
+    // Games rarely ask for our extensions, so add them; fall back if rejected.
+    auto attempt = [&](bool withRefreshRate) {
+        std::vector<const char*> names;
+        if (createInfo->enabledExtensionCount > 0 && createInfo->enabledExtensionNames) {
+            names.assign(createInfo->enabledExtensionNames,
+                         createInfo->enabledExtensionNames + createInfo->enabledExtensionCount);
+        }
+        if (!has_extension(createInfo, kSurfaceExtension)) names.push_back(kSurfaceExtension);
+        if (withRefreshRate && !has_extension(createInfo, "XR_FB_display_refresh_rate"))
+            names.push_back("XR_FB_display_refresh_rate");
+        XrInstanceCreateInfo copy = *createInfo;
+        copy.enabledExtensionCount = static_cast<uint32_t>(names.size());
+        copy.enabledExtensionNames = names.data();
+        return gOriginalCreateInstance(&copy, instance);
+    };
+    XrResult result = attempt(true);
+    if (XR_FAILED(result)) result = attempt(false);
+    bool surfaceEnabled = XR_SUCCEEDED(result);
+    if (XR_FAILED(result)) result = gOriginalCreateInstance(createInfo, instance);
     if (XR_FAILED(result)) {
-        log_xr("xrCreateInstance", result);
+        report("Game's xrCreateInstance failed, XrResult=%d", result);
         return result;
     }
-    save_activity_from_create_info(createInfo);
+    save_vm(createInfo);
     gInstance = *instance;
-    gSurfaceExtensionEnabled.store(surfaceEnabled, std::memory_order_relaxed);
+    gSurfaceExtensionEnabled.store(surfaceEnabled);
     load_instance_functions(*instance);
-    if (!surfaceEnabled) log_xr("XR_KHR_android_surface_swapchain not enabled", kExtensionUnavailable);
+    report("OpenXR instance created");
     return result;
 }
 
 XrResult XRAPI_CALL hook_destroy_instance(XrInstance instance) {
     const XrResult result = gOriginalDestroyInstance(instance);
     if (XR_FAILED(result)) log_xr("xrDestroyInstance", result);
-    if (gActivity) {
-        JNIEnv* env = current_env(false);
-        if (env) env->DeleteGlobalRef(gActivity);
-        gActivity = nullptr;
+    // Destroying the instance also destroys its sessions, spaces and swapchains.
+    if (XR_SUCCEEDED(result)) {
+        gCounterSwapchain = XR_NULL_HANDLE;
+        gPanelSwapchain = XR_NULL_HANDLE;
+        gViewSpace = XR_NULL_HANDLE;
+        destroy_overlay_resources();
+        gSession = XR_NULL_HANDLE;
+        gInstance = XR_NULL_HANDLE;
     }
-    gJavaVm = nullptr;
-    gInstance = XR_NULL_HANDLE;
     {
         std::lock_guard<std::mutex> lock(gActionMutex);
         gActions.fill({});
         gComboLatched = false;
     }
     return result;
+}
+
+void set_graphics_api(const XrSessionCreateInfo* createInfo) {
+    GraphicsApi api = GraphicsApi::Unknown;
+    auto* node = createInfo ? reinterpret_cast<const XrBaseInStructure*>(createInfo->next) : nullptr;
+    for (; node; node = node->next) {
+        if (node->type == XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR)
+            api = GraphicsApi::OpenGLES;
+        else if (node->type == XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR)
+            api = GraphicsApi::Vulkan;
+    }
+    gGraphicsApi.store(api, std::memory_order_relaxed);
 }
 
 XrResult XRAPI_CALL hook_create_session(XrInstance instance,
@@ -625,6 +769,10 @@ XrResult XRAPI_CALL hook_create_session(XrInstance instance,
     gFrameCursor = 0;
     gPreviousDisplayTime = 0;
     gLastDrawNs = 0;
+    gPanelLastDrawNs = 0;
+    gLayerLimitReported = false;
+    set_graphics_api(createInfo);
+    destroy_overlay_resources();
     create_overlay_resources(*session);
     if (gGetRefreshRate) {
         float rate = 0.0F;
@@ -636,8 +784,10 @@ XrResult XRAPI_CALL hook_create_session(XrInstance instance,
 }
 
 XrResult XRAPI_CALL hook_destroy_session(XrSession session) {
-    destroy_overlay_resources();
-    gSession = XR_NULL_HANDLE;
+    if (session == gSession) {
+        destroy_overlay_resources();
+        gSession = XR_NULL_HANDLE;
+    }
     const XrResult result = gOriginalDestroySession(session);
     if (XR_FAILED(result)) log_xr("xrDestroySession", result);
     return result;
@@ -645,6 +795,7 @@ XrResult XRAPI_CALL hook_destroy_session(XrSession session) {
 
 XrResult XRAPI_CALL hook_end_frame(XrSession session, const XrFrameEndInfo* endInfo) {
     if (!endInfo || !gOriginalEndFrame) return XR_ERROR_VALIDATION_FAILURE;
+    if (session != gSession) return gOriginalEndFrame(session, endInfo);
     toggle_from_actions();
     if (endInfo->displayTime > 0 && gPreviousDisplayTime > 0 &&
         endInfo->displayTime > gPreviousDisplayTime) {
@@ -655,40 +806,72 @@ XrResult XRAPI_CALL hook_end_frame(XrSession session, const XrFrameEndInfo* endI
         gFrameCount = std::min(gFrameCount + 1, kHistorySize);
     }
     gPreviousDisplayTime = endInfo->displayTime;
-    const bool renderSucceeded = draw_overlay_if_due();
-
-    if (!renderSucceeded) gOverlayReady = false;
-    if (!gOverlayReady || !gVisible.load(std::memory_order_relaxed) ||
-        endInfo->layerCount >= kMaxLayers) {
-        const XrResult result = gOriginalEndFrame(session, endInfo);
-        if (XR_FAILED(result)) log_xr("xrEndFrame", result);
-        return result;
+    char drawFailure[160] = {};
+    if (!draw_overlay_if_due(drawFailure, sizeof(drawFailure))) {
+        gCounterReady = false;
+        gPanelReady = false;
+        report("STOPPED: could not draw overlay: %s", drawFailure);
+    }
+    const bool panelVisible = gVisible.load(std::memory_order_relaxed) &&
+                              gPanelReady && gPanelHasImage;
+    const uint32_t addedLayers = (gCounterReady && gCounterHasImage ? 1U : 0U) +
+                                 (panelVisible ? 1U : 0U);
+    if (addedLayers == 0) {
+        return gOriginalEndFrame(session, endInfo);
+    }
+    if (endInfo->layerCount > kMaxLayers - addedLayers) {
+        if (!gLayerLimitReported) {
+            report("CANNOT RUN: frame has no room for overlay quad layers");
+            gLayerLimitReported = true;
+        }
+        return gOriginalEndFrame(session, endInfo);
     }
     std::array<const XrCompositionLayerBaseHeader*, kMaxLayers> layers{};
     for (uint32_t i = 0; i < endInfo->layerCount; ++i) layers[i] = endInfo->layers[i];
-    XrCompositionLayerQuad quad{};
-    quad.type = XR_TYPE_COMPOSITION_LAYER_QUAD;
-    quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-    quad.space = gViewSpace;
-    quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-    quad.subImage.swapchain = gOverlaySwapchain;
-    quad.subImage.imageRect.offset = {0, 0};
-    quad.subImage.imageRect.extent = {static_cast<int32_t>(gSurfaceWidth),
-                                      static_cast<int32_t>(gSurfaceHeight)};
-    quad.subImage.imageArrayIndex = 0;
-    quad.pose.orientation.w = 1.0F;
-    quad.pose.position.x = (gConfig.x - 0.5F) * 1.5F;
-    quad.pose.position.y = (gConfig.y - 0.5F) * 1.0F;
-    quad.pose.position.z = -1.2F;
-    quad.size.width = gConfig.widthMeters;
-    quad.size.height = gConfig.widthMeters *
-                       static_cast<float>(gSurfaceHeight) / static_cast<float>(gSurfaceWidth);
-    layers[endInfo->layerCount] =
-        reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
+    std::array<XrCompositionLayerQuad, 2> quads{};
+    uint32_t layerIndex = endInfo->layerCount;
+    auto prepareQuad = [&](XrCompositionLayerQuad& quad, XrSwapchain swapchain,
+                           uint32_t width, uint32_t height, float x, float y,
+                           float z, float quadWidth) {
+        quad.type = XR_TYPE_COMPOSITION_LAYER_QUAD;
+        quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        quad.space = gViewSpace;
+        quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        quad.subImage.swapchain = swapchain;
+        quad.subImage.imageRect.offset = {0, 0};
+        quad.subImage.imageRect.extent = {static_cast<int32_t>(width),
+                                          static_cast<int32_t>(height)};
+        quad.pose.orientation.w = 1.0F;
+        quad.pose.position = {x, y, z};
+        quad.size.width = quadWidth;
+        quad.size.height = quadWidth * static_cast<float>(height) / static_cast<float>(width);
+    };
+    if (gCounterReady && gCounterHasImage) {
+        prepareQuad(quads[0], gCounterSwapchain, kCounterWidth, kCounterHeight,
+                    0.40F, 0.32F, -1.2F, 0.20F);
+        layers[layerIndex++] =
+            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quads[0]);
+    }
+    if (panelVisible) {
+        const uint32_t quadIndex = layerIndex - endInfo->layerCount;
+        prepareQuad(quads[quadIndex], gPanelSwapchain, kPanelWidth, kPanelHeight,
+                    (gConfig.x - 0.5F) * 0.9F, (gConfig.y - 0.5F) * 0.6F,
+                    -1.35F, gConfig.widthMeters);
+        layers[layerIndex++] =
+            reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quads[quadIndex]);
+    }
     XrFrameEndInfo modified = *endInfo;
-    modified.layerCount = endInfo->layerCount + 1;
+    modified.layerCount = layerIndex;
     modified.layers = layers.data();
     const XrResult result = gOriginalEndFrame(session, &modified);
+    if (XR_FAILED(result)) {
+        gCounterReady = false;
+        gPanelReady = false;
+        report("STOPPED: runtime rejected overlay layers, XrResult=%d", result);
+        const XrResult fallback = gOriginalEndFrame(session, endInfo);
+        if (XR_FAILED(fallback)) log_xr("xrEndFrame(fallback)", fallback);
+        return fallback;
+    }
     if (XR_FAILED(result)) log_xr("xrEndFrame", result);
     return result;
 }
@@ -700,7 +883,7 @@ XrResult XRAPI_CALL hook_gipa(XrInstance instance, const char* name,
     if (XR_FAILED(result) || !*function) return result;
 #define WRAP_XR(symbol, hook, original) \
     if (std::strcmp(name, #symbol) == 0) { \
-        if (!original) original = reinterpret_cast<PFN_##symbol>(*function); \
+        if (*function != reinterpret_cast<PFN_xrVoidFunction>(hook)) original = reinterpret_cast<PFN_##symbol>(*function); \
         *function = reinterpret_cast<PFN_xrVoidFunction>(hook); \
     }
     WRAP_XR(xrCreateInstance, hook_create_instance, gOriginalCreateInstance)
@@ -726,38 +909,49 @@ bool install_gipa_hook(void* handle) {
     if (!target) return false;
     bool expected = false;
     if (!gGipaHooked.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return true;
-    void* original = nullptr;
-    const int status = DobbyHook(target, reinterpret_cast<void*>(hook_gipa), &original);
+    const int status = DobbyHook(target, reinterpret_cast<dobby_dummy_func_t>(hook_gipa),
+                                 reinterpret_cast<dobby_dummy_func_t*>(&gOriginalGipa));
     if (status != 0) {
         gGipaHooked.store(false, std::memory_order_release);
-        LOGE("DobbyHook(xrGetInstanceProcAddr) failed: %d", status);
+        report("CANNOT RUN: hooking OpenXR failed (%d)", status);
         return false;
     }
-    gOriginalGipa = reinterpret_cast<PFN_xrGetInstanceProcAddr>(original);
-    LOGI("Hooked xrGetInstanceProcAddr");
+    report("Hooked OpenXR, waiting for the game to start it");
     return true;
 }
 
-void* wait_for_openxr_loader(void*) {
-    for (uint32_t attempt = 0; attempt < 300; ++attempt) {
-        if (install_gipa_hook(nullptr)) return nullptr;
-        void* loader = dlopen("libopenxr_loader.so", RTLD_NOW | RTLD_NOLOAD);
-        if (loader && install_gipa_hook(loader)) return nullptr;
+bool try_hook() {
+    if (install_gipa_hook(nullptr)) return true;
+    // Loading the game's own loader early lets us hook before the game uses it.
+    void* loader = dlopen("libopenxr_loader.so", RTLD_NOW);
+    return loader && install_gipa_hook(loader);
+}
+
+void* watch(void*) {
+    bool hooked = gGipaHooked.load();
+    for (uint32_t i = 0; i < 3000 && !hooked; ++i) {
         usleep(100000);
+        hooked = try_hook();
     }
-    LOGW("OpenXR loader was not found; leaving the game unmodified");
+    if (!hooked) {
+        report("CANNOT RUN: no libopenxr_loader.so. The game likely uses VrApi or a built-in loader");
+        return nullptr;
+    }
+    sleep(60);
+    if (!gInstanceSeen.load())
+        report("CANNOT RUN (so far): game never called OpenXR through the hook. "
+               "It may use VrApi, call OpenXR directly, or have started before this mod loaded");
     return nullptr;
 }
 
 void install_hooks() {
-    if (install_gipa_hook(nullptr)) return;
-    pthread_t worker{};
-    const int status = pthread_create(&worker, nullptr, wait_for_openxr_loader, nullptr);
-    if (status != 0) {
-        LOGE("Could not start OpenXR loader watcher: %d", status);
-        return;
-    }
-    pthread_detach(worker);
+    static std::once_flag once;
+    std::call_once(once, [] {
+        report("Universal LIB 1.0.3 loaded");
+        try_hook();
+        pthread_t worker{};
+        if (pthread_create(&worker, nullptr, watch, nullptr) == 0) pthread_detach(worker);
+    });
 }
 
 __attribute__((constructor)) void on_load() {
@@ -765,3 +959,16 @@ __attribute__((constructor)) void on_load() {
 }
 
 }  // namespace
+
+// Scotland2 entry points
+struct CModInfo {
+    const char* id;
+    const char* version;
+    unsigned long long version_long;
+};
+extern "C" __attribute__((visibility("default"))) void setup(CModInfo* info) {
+    info->id = "universal-lib";
+    info->version = "1.0.3";
+    info->version_long = 3;
+}
+extern "C" __attribute__((visibility("default"))) void load() { install_hooks(); }

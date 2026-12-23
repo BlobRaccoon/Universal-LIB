@@ -1,7 +1,7 @@
 # Copy to the target app's external files directory as universal-lib.ini.
-# x/y are normalized view coordinates (0..1); 1,1 is top-right.
-x=0.78
-y=0.91
-width_m=0.44
+# x/y position the detailed status panel; 0.5,0.5 centers it in view.
+x=0.5
+y=0.5
+width_m=0.52
 update_ms=250
 visible=1

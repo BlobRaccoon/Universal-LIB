@@ -1,48 +1,68 @@
 # Universal LIB
 
-An arm64-v8a C++17 Scotland2 native library that hooks the OpenXR loader and
-attempts to add a head-locked FPS/performance quad. It is intended for Unity
-OpenXR titles, including Animal Company and GTag-style movement games. It uses
-`XR_KHR_android_surface_swapchain` and writes pixels to the returned Android
-`Surface`; it does not depend on the game's OpenGL ES or Vulkan renderer.
+An arm64-v8a C++17 Scotland2 native library that hooks the OpenXR loader to
+render a head-locked FPS counter and optional status window. It targets Unity
+OpenXR titles, including Animal Company and GTag-style movement games, and
+works with GLES or Vulkan session bindings. Rendering uses CPU-written Android
+surfaces through `XR_KHR_android_surface_swapchain`.
 
 ## Compatibility
 
 This is a best-effort native mod, not a universal Unity plugin. Each target game
-must load Scotland2 native libraries, use `libopenxr_loader.so`, enable
-`XR_KHR_android_surface_swapchain`, and expose its Android activity in
-`XrInstanceCreateInfoAndroidKHR`. If any requirement is missing, the mod logs
-the failure and passes the original OpenXR calls through without an overlay.
-It does not inject itself into games or install game-specific patches.
+must load Scotland2 early mods, use `libopenxr_loader.so`, and expose its
+Android Java VM in `XrInstanceCreateInfoAndroidKHR`. The mod requests the
+surface-swapchain and refresh-rate extensions when creating the OpenXR instance;
+if a runtime rejects them, it retries without the optional refresh extension
+and then falls back to the game's original extension list. Without the surface
+extension the game continues normally but the overlay is unavailable. It does
+not include anti-cheat bypasses or concealment features.
 
 ## Build
 
 Requires CMake 3.22+, Ninja, and Android NDK 27.2.12479018. The workflow installs
 the NDK with `sdkmanager`, downloads Dobby and Khronos OpenXR headers, then produces `build/libuniversal_lib.so` for
 `arm64-v8a`. GitHub Actions uploads only `libuniversal_lib.so` as a downloadable
-artifact on pushes to `main`, version tags, or manual dispatch; pushing a `v*`
-tag also publishes the standalone library as a GitHub release asset. There is
-no QMOD packaging step.
+artifact on pushes to `main`, version tags, or manual dispatch. Tag builds also
+publish that same standalone `.so` as a release asset, following the existing
+release format.
 
-Install the `.so` using the target game's Scotland2-compatible mod setup. A
-plain `.so` is not itself a QuestPatcher `.qmod` installer package.
+## Install with ADB
+
+Patch the game with Scotland2 first. Replace `com.example.game` with the
+Android package ID for the game, then run:
+
+```sh
+PACKAGE=com.example.game
+adb shell mkdir -p "/sdcard/ModData/$PACKAGE/Modloader/early_mods"
+adb push build/libuniversal_lib.so \
+  "/sdcard/ModData/$PACKAGE/Modloader/early_mods/libuniversal_lib.so"
+```
+
+Force-stop and restart the game after copying. Scotland2 must be configured to
+load files from `early_mods`. To inspect startup or drawing errors:
+
+```sh
+adb pull "/sdcard/Android/data/$PACKAGE/files/universal-lib-status.txt"
+```
+
+The mod exports Scotland2 `setup()` and `load()` entry points. Build output and
+release uploads contain only the `.so`; no QMOD is generated.
 
 ## Configuration
 
-On the first successful OpenXR Android instance creation, the library writes
-`universal-lib.ini` in the app's external-files directory when the Android
-activity is available. If that path cannot be obtained, it checks
-`/sdcard/Universal-LIB/universal-lib.ini`. See
+On startup, the library writes `universal-lib.ini` and
+`universal-lib-status.txt` in `/sdcard/Android/data/<package>/files/`. See
 [`config.ini.example`](config.ini.example).
 
-- `x`, `y`: normalized view coordinates from 0 to 1 (default near top-right).
-- `width_m`: quad width in meters; height follows the surface aspect ratio.
+- `x`, `y`: normalized position of the detailed window in the view (default center).
+- `width_m`: detailed window width in meters; height follows the surface aspect ratio.
 - `update_ms`: minimum interval between text redraws.
-- `visible`: `1` to show initially, `0` to hide.
+- `visible`: `1` to show the detailed window initially, `0` to hide it.
 
-The left-controller grip + trigger combo toggles visibility when the game
-creates/binds and polls matching OpenXR actions. Apps that do not expose those
-actions cannot use the combo; edit `visible` in the config instead.
+The small FPS counter remains visible. Left squeeze + left trigger toggles the
+larger status window (the game must create, bind, and poll those OpenXR actions).
+The status window includes FPS, frame time, estimated 1% low, detected graphics
+API, overlay state, and the most recent overlay error.
 
 FPS and frame time use recent OpenXR display-time deltas. The displayed 1% low
 is an estimate based on the slowest sample in a fixed 120-frame window.
@@ -52,8 +72,9 @@ yellow at/above 75%, and red below that. If
 
 ## Before using on a headset
 
-Test extension availability, swapchain pixel format and Surface buffer layout
-on each target runtime. Verify install/load order, rendering for both GLES and
-Vulkan apps, the head-locked position, controller action bindings, lifecycle
-cleanup, and frame-time overhead on-device. The build alone cannot validate
-runtime composition or permission behavior.
+Test Animal Company and GTag-style games on a headset: Scotland2 early-mod load
+and exports, runtime extension support, two Surface swapchains, alpha blending
+and placement, GLES/Vulkan detection and composition, left squeeze/trigger
+action bindings, status-file contents on setup/draw failures, session
+recreation, and frame-time overhead. Build success alone cannot validate
+runtime composition or game-specific loader compatibility.

@@ -1,0 +1,41 @@
+name: Build Quest mod
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v3
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r27d
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_TOOLCHAIN_FILE="${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake"
+          -DANDROID_ABI=arm64-v8a
+          -DANDROID_PLATFORM=26
+          -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Package QMOD
+        run: |
+          mkdir -p package
+          cp mod.json package/mod.json
+          cp build/libuniversal_lib.so package/
+          cd package
+          zip -X -9 ../Universal-LIB.qmod mod.json libuniversal_lib.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Universal-LIB-qmod
+          path: Universal-LIB.qmod

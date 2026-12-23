@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.22)
+project(universal_lib LANGUAGES C CXX)
+
+if (NOT ANDROID)
+    message(FATAL_ERROR "Build with the Android NDK toolchain (arm64-v8a).")
+endif()
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(ANDROID_ABI arm64-v8a CACHE STRING "" FORCE)
+set(ANDROID_PLATFORM android-26 CACHE STRING "" FORCE)
+
+include(FetchContent)
+set(DOBBY_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
+set(DOBBY_BUILD_TEST OFF CACHE BOOL "" FORCE)
+set(Plugin.SymbolResolver OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    dobby
+    GIT_REPOSITORY https://github.com/jmpews/Dobby.git
+    GIT_TAG 5dfc8546954ce3b3198132ab13fddb89ee92cdd7
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(dobby)
+
+FetchContent_Declare(
+    openxr_headers
+    GIT_REPOSITORY https://github.com/KhronosGroup/OpenXR-SDK.git
+    GIT_TAG release-1.1.36
+    GIT_SHALLOW TRUE
+)
+FetchContent_GetProperties(openxr_headers)
+if (NOT openxr_headers_POPULATED)
+    FetchContent_Populate(openxr_headers)
+endif()
+
+add_library(universal_lib SHARED src/overlay.cpp)
+target_include_directories(universal_lib PRIVATE "${openxr_headers_SOURCE_DIR}/include")
+target_compile_definitions(universal_lib PRIVATE XR_USE_PLATFORM_ANDROID)
+target_compile_options(universal_lib PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(universal_lib PRIVATE dobby_static android log dl)
+set_target_properties(universal_lib PROPERTIES OUTPUT_NAME "universal_lib")

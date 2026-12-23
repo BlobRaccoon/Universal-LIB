@@ -28,12 +28,10 @@ if (NOT dobby_POPULATED)
     set(DOBBY_ARM64_BRIDGE
         "${dobby_SOURCE_DIR}/source/TrampolineBridge/ClosureTrampolineBridge/arm64/closure_bridge_arm64.asm")
     file(READ "${DOBBY_ARM64_BRIDGE}" DOBBY_ARM64_BRIDGE_SOURCE)
-    string(REPLACE "cdecl(common_closure_bridge_handler)@PAGEOFF"
-                   ":lo12:cdecl(common_closure_bridge_handler)"
-                   DOBBY_ARM64_BRIDGE_SOURCE "${DOBBY_ARM64_BRIDGE_SOURCE}")
-    string(REPLACE "cdecl(common_closure_bridge_handler)@PAGE"
-                   "cdecl(common_closure_bridge_handler)"
-                   DOBBY_ARM64_BRIDGE_SOURCE "${DOBBY_ARM64_BRIDGE_SOURCE}")
+    string(REPLACE
+           "adrp TMP_REG_0, cdecl(common_closure_bridge_handler)@PAGE\nadd TMP_REG_0, TMP_REG_0, cdecl(common_closure_bridge_handler)@PAGEOFF"
+           "adrp TMP_REG_0, :got:cdecl(common_closure_bridge_handler)\nldr TMP_REG_0, [TMP_REG_0, :got_lo12:cdecl(common_closure_bridge_handler)]"
+           DOBBY_ARM64_BRIDGE_SOURCE "${DOBBY_ARM64_BRIDGE_SOURCE}")
     file(WRITE "${DOBBY_ARM64_BRIDGE}" "${DOBBY_ARM64_BRIDGE_SOURCE}")
 
     # Break upstream's common/platform include cycle and align Linux module metadata with its headers.

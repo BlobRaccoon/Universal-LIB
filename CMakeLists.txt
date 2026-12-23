@@ -58,6 +58,13 @@ if (NOT dobby_POPULATED)
     string(REPLACE "module.load_address" "module.base"
                    DOBBY_LINUX_RUNTIME_SOURCE "${DOBBY_LINUX_RUNTIME_SOURCE}")
     file(WRITE "${DOBBY_LINUX_RUNTIME}" "${DOBBY_LINUX_RUNTIME_SOURCE}")
+
+    set(DOBBY_POSIX_PATCH_SOURCE
+        "${dobby_SOURCE_DIR}/source/Backend/UserMode/ExecMemory/code-patch-tool-posix.cc")
+    file(READ "${DOBBY_POSIX_PATCH_SOURCE}" DOBBY_POSIX_PATCH)
+    string(REPLACE "#include \"core/arch/Cpu.h\"" ""
+                   DOBBY_POSIX_PATCH "${DOBBY_POSIX_PATCH}")
+    file(WRITE "${DOBBY_POSIX_PATCH_SOURCE}" "${DOBBY_POSIX_PATCH}")
 endif()
 add_subdirectory("${dobby_SOURCE_DIR}" "${dobby_BINARY_DIR}")
 

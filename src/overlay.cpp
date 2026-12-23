@@ -31,7 +31,6 @@ namespace {
 
 constexpr char kLogTag[] = "UniversalLIB";
 constexpr char kSurfaceExtension[] = "XR_KHR_android_surface_swapchain";
-constexpr XrResult kExtensionUnavailable = XR_ERROR_EXTENSION_NOT_PRESENT;
 constexpr uint32_t kHistorySize = 120;
 constexpr size_t kMaxLayers = 64;
 

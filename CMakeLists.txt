@@ -35,6 +35,23 @@ if (NOT dobby_POPULATED)
                    "cdecl(common_closure_bridge_handler)"
                    DOBBY_ARM64_BRIDGE_SOURCE "${DOBBY_ARM64_BRIDGE_SOURCE}")
     file(WRITE "${DOBBY_ARM64_BRIDGE}" "${DOBBY_ARM64_BRIDGE_SOURCE}")
+
+    # Break upstream's common/platform include cycle and align Linux module metadata with its headers.
+    set(DOBBY_COMMON_HEADER "${dobby_SOURCE_DIR}/source/dobby/common.h")
+    file(READ "${DOBBY_COMMON_HEADER}" DOBBY_COMMON_SOURCE)
+    string(REPLACE "#include \"common/os_arch_features.h\""
+                   "#include \"PlatformUnifiedInterface/platform.h\"\n#include \"common/os_arch_features.h\""
+                   DOBBY_COMMON_SOURCE "${DOBBY_COMMON_SOURCE}")
+    file(WRITE "${DOBBY_COMMON_HEADER}" "${DOBBY_COMMON_SOURCE}")
+
+    set(DOBBY_LINUX_RUNTIME
+        "${dobby_SOURCE_DIR}/source/Backend/UserMode/PlatformUtil/Linux/ProcessRuntime.cc")
+    file(READ "${DOBBY_LINUX_RUNTIME}" DOBBY_LINUX_RUNTIME_SOURCE)
+    string(REPLACE "a.start < b.start" "a.start() < b.start()"
+                   DOBBY_LINUX_RUNTIME_SOURCE "${DOBBY_LINUX_RUNTIME_SOURCE}")
+    string(REPLACE "module.load_address" "module.base"
+                   DOBBY_LINUX_RUNTIME_SOURCE "${DOBBY_LINUX_RUNTIME_SOURCE}")
+    file(WRITE "${DOBBY_LINUX_RUNTIME}" "${DOBBY_LINUX_RUNTIME_SOURCE}")
 endif()
 add_subdirectory("${dobby_SOURCE_DIR}" "${dobby_BINARY_DIR}")
 

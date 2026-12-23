@@ -10,7 +10,10 @@ surfaces through `XR_KHR_android_surface_swapchain`.
 
 This is a best-effort native mod, not a universal Unity plugin. Each target game
 must load Scotland2 early mods, use `libopenxr_loader.so`, and expose its
-Android Java VM in `XrInstanceCreateInfoAndroidKHR`. The mod requests the
+Android Java VM in `XrInstanceCreateInfoAndroidKHR`. The mod intercepts both
+`xrGetInstanceProcAddr` lookups and the loader's exported core OpenXR entry
+points; this supports games that call core functions through direct imports
+instead of looking them up through GIPA. The mod requests the
 surface-swapchain and refresh-rate extensions when creating the OpenXR instance;
 if a runtime rejects them, it retries without the optional refresh extension
 and then falls back to the game's original extension list. Without the surface
@@ -72,8 +75,8 @@ yellow at/above 75%, and red below that. If
 
 ## Before using on a headset
 
-Test Animal Company and GTag-style games on a headset: Scotland2 early-mod load
-and exports, runtime extension support, two Surface swapchains, alpha blending
+Test Lethal Ape Redux and other Unity/OpenXR games on a headset: Scotland2
+early-mod load and exports, runtime extension support, two Surface swapchains, alpha blending
 and placement, GLES/Vulkan detection and composition, left squeeze/trigger
 action bindings, status-file contents on setup/draw failures, session
 recreation, and frame-time overhead. Build success alone cannot validate

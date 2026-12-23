@@ -65,6 +65,7 @@ Config gConfig;
 std::atomic<bool> gVisible{true};
 std::atomic<bool> gSurfaceExtensionEnabled{false};
 std::atomic<bool> gGipaHooked{false};
+std::atomic<bool> gCoreExportsHooked{false};
 std::mutex gActionMutex;
 std::array<ActionSlot, 128> gActions{};
 bool gComboLatched = false;
@@ -884,7 +885,7 @@ XrResult XRAPI_CALL hook_gipa(XrInstance instance, const char* name,
     if (XR_FAILED(result) || !*function) return result;
 #define WRAP_XR(symbol, hook, original) \
     if (std::strcmp(name, #symbol) == 0) { \
-        if (*function != reinterpret_cast<PFN_xrVoidFunction>(hook)) original = reinterpret_cast<PFN_##symbol>(*function); \
+        if (*function != reinterpret_cast<PFN_xrVoidFunction>(hook) && !original) original = reinterpret_cast<PFN_##symbol>(*function); \
         *function = reinterpret_cast<PFN_xrVoidFunction>(hook); \
     }
     WRAP_XR(xrCreateInstance, hook_create_instance, gOriginalCreateInstance)
@@ -904,20 +905,61 @@ XrResult XRAPI_CALL hook_gipa(XrInstance instance, const char* name,
 }
 
 bool install_gipa_hook(void* handle) {
-    if (gGipaHooked.load(std::memory_order_acquire)) return true;
-    void* target = handle ? dlsym(handle, "xrGetInstanceProcAddr")
-                          : dlsym(RTLD_DEFAULT, "xrGetInstanceProcAddr");
-    if (!target) return false;
-    bool expected = false;
-    if (!gGipaHooked.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return true;
-    const int status = DobbyHook(target, reinterpret_cast<void*>(hook_gipa),
-                                 reinterpret_cast<void**>(&gOriginalGipa));
-    if (status != 0) {
-        gGipaHooked.store(false, std::memory_order_release);
-        report("CANNOT RUN: hooking OpenXR failed (%d)", status);
-        return false;
+    if (!gGipaHooked.load(std::memory_order_acquire)) {
+        void* target = handle ? dlsym(handle, "xrGetInstanceProcAddr")
+                              : dlsym(RTLD_DEFAULT, "xrGetInstanceProcAddr");
+        if (!target) return false;
+        bool expected = false;
+        if (gGipaHooked.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+            const int status = DobbyHook(target, reinterpret_cast<void*>(hook_gipa),
+                                         reinterpret_cast<void**>(&gOriginalGipa));
+            if (status != 0) {
+                gGipaHooked.store(false, std::memory_order_release);
+                report("CANNOT RUN: hooking OpenXR failed (%d)", status);
+                return false;
+            }
+            report("Hooked xrGetInstanceProcAddr");
+        }
     }
-    report("Hooked OpenXR, waiting for the game to start it");
+
+    bool expected = false;
+    if (gCoreExportsHooked.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+        void* library = handle;
+        if (!library) library = dlopen("libopenxr_loader.so", RTLD_NOW | RTLD_NOLOAD);
+        if (!library) library = RTLD_DEFAULT;
+        uint32_t hookedCount = 0;
+        uint32_t foundCount = 0;
+#define HOOK_CORE_EXPORT(symbol, hookFunction, originalFunction) \
+        do { \
+            void* target = dlsym(library, #symbol); \
+            if (target) { \
+                ++foundCount; \
+                if (DobbyHook(target, reinterpret_cast<void*>(hookFunction), \
+                              reinterpret_cast<void**>(&originalFunction)) == 0) { \
+                    ++hookedCount; \
+                } else { \
+                    LOGW("Could not hook exported %s", #symbol); \
+                } \
+            } \
+        } while (false)
+        HOOK_CORE_EXPORT(xrCreateInstance, hook_create_instance, gOriginalCreateInstance);
+        HOOK_CORE_EXPORT(xrDestroyInstance, hook_destroy_instance, gOriginalDestroyInstance);
+        HOOK_CORE_EXPORT(xrCreateSession, hook_create_session, gOriginalCreateSession);
+        HOOK_CORE_EXPORT(xrDestroySession, hook_destroy_session, gOriginalDestroySession);
+        HOOK_CORE_EXPORT(xrEndFrame, hook_end_frame, gOriginalEndFrame);
+        HOOK_CORE_EXPORT(xrCreateAction, hook_create_action, gOriginalCreateAction);
+        HOOK_CORE_EXPORT(xrDestroyAction, hook_destroy_action, gOriginalDestroyAction);
+        HOOK_CORE_EXPORT(xrSuggestInteractionProfileBindings, hook_suggest_bindings,
+                         gOriginalSuggestBindings);
+        HOOK_CORE_EXPORT(xrGetActionStateBoolean, hook_get_action_boolean,
+                         gOriginalGetActionStateBoolean);
+        HOOK_CORE_EXPORT(xrGetActionStateFloat, hook_get_action_float,
+                         gOriginalGetActionStateFloat);
+#undef HOOK_CORE_EXPORT
+        report("OpenXR direct exports hooked: %u/%u", hookedCount, foundCount);
+    }
+
+    report("OpenXR hooks installed, waiting for the game to start");
     return true;
 }
 
@@ -948,7 +990,7 @@ void* watch(void*) {
 void install_hooks() {
     static std::once_flag once;
     std::call_once(once, [] {
-        report("Universal LIB 1.0.3 loaded");
+        report("Universal LIB 1.0.4 loaded");
         try_hook();
         pthread_t worker{};
         if (pthread_create(&worker, nullptr, watch, nullptr) == 0) pthread_detach(worker);
@@ -969,7 +1011,7 @@ struct CModInfo {
 };
 extern "C" __attribute__((visibility("default"))) void setup(CModInfo* info) {
     info->id = "universal-lib";
-    info->version = "1.0.3";
-    info->version_long = 3;
+    info->version = "1.0.4";
+    info->version_long = 4;
 }
 extern "C" __attribute__((visibility("default"))) void load() { install_hooks(); }

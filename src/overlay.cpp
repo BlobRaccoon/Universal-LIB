@@ -4,6 +4,8 @@
 #include <dobby.h>
 #include <dlfcn.h>
 #include <jni.h>
+#include <EGL/egl.h>
+#include <vulkan/vulkan.h>
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 

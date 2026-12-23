@@ -105,8 +105,10 @@ XrResult XRAPI_CALL hook_end_frame(XrSession, const XrFrameEndInfo*);
 XrResult XRAPI_CALL hook_create_action(XrActionSet, const XrActionCreateInfo*, XrAction*);
 XrResult XRAPI_CALL hook_destroy_action(XrAction);
 XrResult XRAPI_CALL hook_suggest_bindings(XrInstance, const XrInteractionProfileSuggestedBinding*);
-XrResult XRAPI_CALL hook_get_action_boolean(XrSession, XrAction, XrActionStateBoolean*);
-XrResult XRAPI_CALL hook_get_action_float(XrSession, XrAction, XrActionStateFloat*);
+XrResult XRAPI_CALL hook_get_action_boolean(XrSession, const XrActionStateGetInfo*,
+                                             XrActionStateBoolean*);
+XrResult XRAPI_CALL hook_get_action_float(XrSession, const XrActionStateGetInfo*,
+                                           XrActionStateFloat*);
 
 void install_export_hook(void* handle, const char* name, void* replacement, void** original) {
     void* target = dlsym(handle, name);
@@ -251,7 +253,8 @@ void save_activity_from_create_info(const XrInstanceCreateInfo* info) {
             JNIEnv* env = current_env(false);
             if (env && androidInfo->applicationActivity) {
                 if (gActivity) env->DeleteGlobalRef(gActivity);
-                gActivity = env->NewGlobalRef(androidInfo->applicationActivity);
+                gActivity = env->NewGlobalRef(
+                    reinterpret_cast<jobject>(androidInfo->applicationActivity));
                 set_config_path_from_activity();
             }
             return;
@@ -467,7 +470,8 @@ void create_overlay_resources(XrSession session) {
         log_xr("Android VM/activity unavailable for surface", XR_ERROR_INITIALIZATION_FAILED);
         return;
     }
-    XrSwapchainCreateInfo swapchainInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+    XrSwapchainCreateInfo swapchainInfo{};
+    swapchainInfo.type = XR_TYPE_SWAPCHAIN_CREATE_INFO;
     swapchainInfo.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
     swapchainInfo.format = WINDOW_FORMAT_RGBA_8888;
     swapchainInfo.sampleCount = 1;
@@ -503,7 +507,8 @@ void create_overlay_resources(XrSession session) {
         destroy_overlay_resources();
         return;
     }
-    XrReferenceSpaceCreateInfo spaceInfo{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+    XrReferenceSpaceCreateInfo spaceInfo{};
+    spaceInfo.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO;
     spaceInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
     spaceInfo.poseInReferenceSpace.orientation.w = 1.0F;
     result = gCreateReferenceSpace(session, &spaceInfo, &gViewSpace);
@@ -592,21 +597,23 @@ XrResult XRAPI_CALL hook_suggest_bindings(
     return result;
 }
 
-XrResult XRAPI_CALL hook_get_action_boolean(XrSession session, XrAction action,
+XrResult XRAPI_CALL hook_get_action_boolean(XrSession session,
+                                             const XrActionStateGetInfo* getInfo,
                                              XrActionStateBoolean* state) {
-    const XrResult result = gOriginalGetActionStateBoolean(session, action, state);
+    const XrResult result = gOriginalGetActionStateBoolean(session, getInfo, state);
     if (XR_FAILED(result)) log_xr("xrGetActionStateBoolean", result);
-    if (XR_SUCCEEDED(result) && state)
-        capture_action_state(action, state->isActive && state->currentState ? 1.0F : 0.0F);
+    if (XR_SUCCEEDED(result) && getInfo && state)
+        capture_action_state(getInfo->action, state->isActive && state->currentState ? 1.0F : 0.0F);
     return result;
 }
 
-XrResult XRAPI_CALL hook_get_action_float(XrSession session, XrAction action,
+XrResult XRAPI_CALL hook_get_action_float(XrSession session,
+                                           const XrActionStateGetInfo* getInfo,
                                            XrActionStateFloat* state) {
-    const XrResult result = gOriginalGetActionStateFloat(session, action, state);
+    const XrResult result = gOriginalGetActionStateFloat(session, getInfo, state);
     if (XR_FAILED(result)) log_xr("xrGetActionStateFloat", result);
-    if (XR_SUCCEEDED(result) && state)
-        capture_action_state(action, state->isActive ? state->currentState : 0.0F);
+    if (XR_SUCCEEDED(result) && getInfo && state)
+        capture_action_state(getInfo->action, state->isActive ? state->currentState : 0.0F);
     return result;
 }
 
@@ -698,7 +705,8 @@ XrResult XRAPI_CALL hook_end_frame(XrSession session, const XrFrameEndInfo* endI
     }
     std::array<const XrCompositionLayerBaseHeader*, kMaxLayers> layers{};
     for (uint32_t i = 0; i < endInfo->layerCount; ++i) layers[i] = endInfo->layers[i];
-    XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    XrCompositionLayerQuad quad{};
+    quad.type = XR_TYPE_COMPOSITION_LAYER_QUAD;
     quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     quad.space = gViewSpace;
     quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;

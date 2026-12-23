@@ -78,6 +78,7 @@ if (NOT openxr_headers_POPULATED)
 endif()
 
 add_library(universal_lib SHARED
+    src/config.cpp
     src/core.cpp
     src/entry_sl2.cpp
     src/overlay.cpp

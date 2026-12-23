@@ -27,6 +27,7 @@
 #include <cstdarg>
 #include <unistd.h>
 
+#include "config.h"
 #include "core.h"
 #include "stats.h"
 
@@ -46,14 +47,6 @@ void log_xr(const char* operation, XrResult result) {
     LOGE("%s failed: XrResult=%d", operation, static_cast<int>(result));
     report("ERROR: %s failed: XrResult=%d", operation, static_cast<int>(result));
 }
-
-struct Config {
-    float x = 0.5F;
-    float y = 0.5F;
-    float widthMeters = 0.52F;
-    uint32_t updateMs = 250;
-    bool visible = true;
-};
 
 enum class Button : uint8_t { None, Grip, Trigger };
 enum class GraphicsApi : uint8_t { Unknown, OpenGLES, Vulkan };
@@ -198,31 +191,6 @@ void report(const char* format, ...) {
 void clear_overlay_error() {
     std::lock_guard<std::mutex> lock(gStatusMutex);
     std::snprintf(gOverlayError, sizeof(gOverlayError), "NONE");
-}
-
-void load_config() {
-    char path[448];
-    std::snprintf(path, sizeof(path), "%s/universal-lib.ini", data_dir());
-    std::ifstream input(path);
-    if (!input) {
-        std::ofstream output(path);
-        output << "x=0.5\ny=0.5\nwidth_m=0.52\nupdate_ms=250\nvisible=1\n";
-    }
-    char line[256];
-    while (input && input.getline(line, sizeof(line))) {
-        char* equals = std::strchr(line, '=');
-        if (!equals) continue;
-        *equals++ = '\0';
-        const float number = std::strtof(equals, nullptr);
-        if (!std::isfinite(number)) continue;
-        if (std::strcmp(line, "x") == 0) gConfig.x = std::clamp(number, 0.0F, 1.0F);
-        else if (std::strcmp(line, "y") == 0) gConfig.y = std::clamp(number, 0.0F, 1.0F);
-        else if (std::strcmp(line, "width_m") == 0) gConfig.widthMeters = std::clamp(number, 0.1F, 1.5F);
-        else if (std::strcmp(line, "update_ms") == 0)
-            gConfig.updateMs = static_cast<uint32_t>(std::clamp(number, 16.0F, 5000.0F));
-        else if (std::strcmp(line, "visible") == 0) gConfig.visible = number != 0.0F;
-    }
-    gVisible.store(gConfig.visible, std::memory_order_relaxed);
 }
 
 void save_vm(const XrInstanceCreateInfo* info) {
@@ -548,7 +516,8 @@ bool create_surface_swapchain(XrSession session, uint32_t width, uint32_t height
 }
 
 void create_overlay_resources(XrSession session) {
-    load_config();
+    load_config(data_dir(), gConfig);
+    gVisible.store(gConfig.visible, std::memory_order_relaxed);
     if (!gSurfaceExtensionEnabled.load()) {
         report("CANNOT RUN: runtime rejected XR_KHR_android_surface_swapchain");
         return;

@@ -1,0 +1,34 @@
+#include "../src/config.h"
+
+#include <cassert>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <unistd.h>
+
+int main() {
+    char directory[] = "/tmp/universal-lib-config-test-XXXXXX";
+    assert(mkdtemp(directory));
+    char path[128];
+    std::snprintf(path, sizeof(path), "%s/universal-lib.ini", directory);
+    {
+        std::ofstream file(path);
+        file << "x=-2\ny=3\nwidth_m=8\nupdate_ms=1\nvisible=0\n";
+    }
+    Config config;
+    load_config(directory, config);
+    assert(config.x == 0.0F && config.y == 1.0F);
+    assert(config.widthMeters == 1.5F && config.updateMs == 16);
+    assert(!config.visible);
+    {
+        std::ofstream file(path);
+        file << "x=nan\nwidth_m=0.01\nupdate_ms=9000\nvisible=1\n";
+    }
+    load_config(directory, config);
+    assert(config.x == 0.0F && config.y == 1.0F);
+    assert(config.widthMeters == 0.1F && config.updateMs == 5000);
+    assert(config.visible);
+    assert(unlink(path) == 0);
+    assert(rmdir(directory) == 0);
+}

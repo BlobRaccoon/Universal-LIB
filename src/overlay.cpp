@@ -268,7 +268,6 @@ struct Color {
     uint8_t g;
     uint8_t b;
 };
-constexpr Color kWhite{255, 255, 255};
 constexpr Color kGreen{60, 230, 90};
 constexpr Color kYellow{255, 210, 45};
 constexpr Color kRed{255, 65, 65};

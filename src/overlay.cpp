@@ -243,22 +243,7 @@ void toggle_from_actions() {
     gComboLatched = combo;
 }
 
-bool draw_surface(ANativeWindow* window, bool detailed, char* failure, size_t failureSize) {
-    if (!window) {
-        std::snprintf(failure, failureSize, "surface unavailable");
-        return false;
-    }
-    ANativeWindow_Buffer buffer{};
-    const int lockResult = ANativeWindow_lock(window, &buffer, nullptr);
-    if (lockResult != 0) {
-        std::snprintf(failure, failureSize, "surface lock failed (%d)", lockResult);
-        return false;
-    }
-    if (buffer.format != WINDOW_FORMAT_RGBA_8888 && buffer.format != WINDOW_FORMAT_RGBX_8888) {
-        std::snprintf(failure, failureSize, "unsupported pixel format (%d)", buffer.format);
-        ANativeWindow_unlockAndPost(window);
-        return false;
-    }
+void render_text_to_buffer(ANativeWindow_Buffer& buffer, bool detailed) {
     for (int y = 0; y < buffer.height; ++y) {
         auto* row = static_cast<uint32_t*>(buffer.bits) + y * buffer.stride;
         for (int x = 0; x < buffer.width; ++x) row[x] = 0xB9000000U;
@@ -308,6 +293,25 @@ bool draw_surface(ANativeWindow* window, bool detailed, char* failure, size_t fa
             draw_text(&buffer, left, 16 + rowGap * 7, text, scale, {255, 65, 65});
         }
     }
+}
+
+bool draw_surface(ANativeWindow* window, bool detailed, char* failure, size_t failureSize) {
+    if (!window) {
+        std::snprintf(failure, failureSize, "surface unavailable");
+        return false;
+    }
+    ANativeWindow_Buffer buffer{};
+    const int lockResult = ANativeWindow_lock(window, &buffer, nullptr);
+    if (lockResult != 0) {
+        std::snprintf(failure, failureSize, "surface lock failed (%d)", lockResult);
+        return false;
+    }
+    if (buffer.format != WINDOW_FORMAT_RGBA_8888 && buffer.format != WINDOW_FORMAT_RGBX_8888) {
+        std::snprintf(failure, failureSize, "unsupported pixel format (%d)", buffer.format);
+        ANativeWindow_unlockAndPost(window);
+        return false;
+    }
+    render_text_to_buffer(buffer, detailed);
     const int postResult = ANativeWindow_unlockAndPost(window);
     if (postResult != 0) {
         std::snprintf(failure, failureSize, "surface post failed (%d)", postResult);

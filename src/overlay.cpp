@@ -31,7 +31,7 @@ namespace {
 
 constexpr char kLogTag[] = "UniversalLIB";
 constexpr char kSurfaceExtension[] = "XR_KHR_android_surface_swapchain";
-constexpr uint32_t kHistorySize = 120;
+constexpr uint32_t kHistorySize = 300;
 constexpr size_t kMaxLayers = 64;
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, kLogTag, __VA_ARGS__)
@@ -166,6 +166,9 @@ void report(const char* format, ...) {
     va_end(args);
     LOGI("STATUS: %s", message);
     std::lock_guard<std::mutex> lock(gStatusMutex);
+    static char lastMessage[sizeof(message)] = {};
+    if (std::strcmp(message, lastMessage) == 0) return;
+    std::snprintf(lastMessage, sizeof(lastMessage), "%s", message);
     if (std::strncmp(message, "CANNOT RUN", 10) == 0 ||
         std::strncmp(message, "STOPPED", 7) == 0 ||
         std::strncmp(message, "ERROR", 5) == 0) {
@@ -296,6 +299,8 @@ uint8_t glyph_row(char c, uint8_t row) {
         case '%': { static constexpr uint8_t v[7] = {17,2,4,8,17,0,0}; return v[row]; }
         case '.': { static constexpr uint8_t v[7] = {0,0,0,0,0,12,12}; return v[row]; }
         case '-': { static constexpr uint8_t v[7] = {0,0,0,31,0,0,0}; return v[row]; }
+        case '=': { static constexpr uint8_t v[7] = {0,0,31,0,31,0,0}; return v[row]; }
+        case '_': { static constexpr uint8_t v[7] = {0,0,0,0,0,0,31}; return v[row]; }
         case ' ': return blank[row];
         default: return blank[row];
     }
@@ -338,10 +343,13 @@ double latest_frame_ms() {
 
 double one_percent_low() {
     if (gFrameCount == 0) return 0.0;
-    double slowestMs = 0.0;
-    for (uint32_t i = 0; i < gFrameCount; ++i)
-        slowestMs = std::max(slowestMs, gFrameTimes[i]);
-    return slowestMs > 0.0 ? 1000.0 / slowestMs : 0.0;
+    std::array<double, kHistorySize> sorted = gFrameTimes;
+    const uint32_t worst = std::max(1U, gFrameCount / 100U);
+    std::partial_sort(sorted.begin(), sorted.begin() + worst, sorted.begin() + gFrameCount,
+                      [](double first, double second) { return first > second; });
+    double sum = 0.0;
+    for (uint32_t i = 0; i < worst; ++i) sum += sorted[i];
+    return sum > 0.0 ? 1000.0 * worst / sum : 0.0;
 }
 
 void toggle_from_actions() {
@@ -387,7 +395,7 @@ bool draw_surface(ANativeWindow* window, bool detailed, char* failure, size_t fa
     char text[192];
     if (!detailed) {
         std::snprintf(text, sizeof(text), "FPS %.1F", fps);
-        draw_text(&buffer, 10, 10, text, 2, rate_color(fps));
+        draw_text(&buffer, 30, 27, text, 6, rate_color(fps));
     } else {
         const char* graphics = "UNKNOWN";
         switch (gGraphicsApi.load(std::memory_order_relaxed)) {
@@ -423,6 +431,10 @@ bool draw_surface(ANativeWindow* window, bool detailed, char* failure, size_t fa
         std::snprintf(text, sizeof(text), "ERROR: %.24s", error);
         draw_text(&buffer, left, 16 + rowGap * 6, text, scale,
                   std::strcmp(error, "NONE") == 0 ? Color{180, 190, 200} : Color{255, 65, 65});
+        if (std::strlen(error) > 24) {
+            std::snprintf(text, sizeof(text), "%.31s", error + 24);
+            draw_text(&buffer, left, 16 + rowGap * 7, text, scale, {255, 65, 65});
+        }
     }
     const int postResult = ANativeWindow_unlockAndPost(window);
     if (postResult != 0) {
@@ -438,6 +450,9 @@ bool draw_overlay_if_due(char* failure, size_t failureSize) {
         std::chrono::steady_clock::now().time_since_epoch()).count());
     const uint64_t updateInterval = static_cast<uint64_t>(gConfig.updateMs) * 1000000ULL;
     if (!gLastDrawNs || now - gLastDrawNs >= updateInterval) {
+        float rate = 0.0F;
+        if (gGetRefreshRate && XR_SUCCEEDED(gGetRefreshRate(gSession, &rate)) && rate > 0.0F)
+            gRefreshRate = rate;
         if (!draw_surface(gCounterWindow, false, failure, failureSize)) {
             char counterFailure[128];
             std::snprintf(counterFailure, sizeof(counterFailure), "%s", failure);
@@ -609,7 +624,7 @@ void classify_binding(const XrActionSuggestedBinding& binding) {
     }
     const bool squeeze = std::strstr(path, "/user/hand/left/input/squeeze") == path;
     const bool trigger = std::strstr(path, "/user/hand/left/input/trigger") == path;
-    if (!squeeze && !trigger) return;
+    if ((!squeeze && !trigger) || std::strstr(path, "/touch")) return;
     const Button button = squeeze ? Button::Grip : Button::Trigger;
     std::lock_guard<std::mutex> lock(gActionMutex);
     for (auto& slot : gActions) {
@@ -713,7 +728,10 @@ XrResult XRAPI_CALL hook_create_instance(const XrInstanceCreateInfo* createInfo,
     XrResult result = attempt(true);
     if (XR_FAILED(result)) result = attempt(false);
     bool surfaceEnabled = XR_SUCCEEDED(result);
-    if (XR_FAILED(result)) result = gOriginalCreateInstance(createInfo, instance);
+    if (XR_FAILED(result)) {
+        surfaceEnabled = has_extension(createInfo, kSurfaceExtension);
+        result = gOriginalCreateInstance(createInfo, instance);
+    }
     if (XR_FAILED(result)) {
         report("Game's xrCreateInstance failed, XrResult=%d", result);
         return result;
@@ -866,13 +884,16 @@ XrResult XRAPI_CALL hook_end_frame(XrSession session, const XrFrameEndInfo* endI
     modified.layerCount = layerIndex;
     modified.layers = layers.data();
     const XrResult result = gOriginalEndFrame(session, &modified);
-    if (XR_FAILED(result)) {
+    if (result == XR_ERROR_LAYER_LIMIT_EXCEEDED) {
+        // Too many layers in this frame only: drop ours and try again next frame.
+        return gOriginalEndFrame(session, endInfo);
+    }
+    if (result == XR_ERROR_LAYER_INVALID || result == XR_ERROR_SWAPCHAIN_RECT_INVALID ||
+        result == XR_ERROR_VALIDATION_FAILURE) {
         gCounterReady = false;
         gPanelReady = false;
         report("STOPPED: runtime rejected overlay layers, XrResult=%d", result);
-        const XrResult fallback = gOriginalEndFrame(session, endInfo);
-        if (XR_FAILED(fallback)) log_xr("xrEndFrame(fallback)", fallback);
-        return fallback;
+        return gOriginalEndFrame(session, endInfo);
     }
     if (XR_FAILED(result)) log_xr("xrEndFrame", result);
     return result;
@@ -990,7 +1011,7 @@ void* watch(void*) {
 void install_hooks() {
     static std::once_flag once;
     std::call_once(once, [] {
-        report("Universal LIB 1.0.4 loaded");
+        report("Universal LIB 1.0.5 loaded");
         try_hook();
         pthread_t worker{};
         if (pthread_create(&worker, nullptr, watch, nullptr) == 0) pthread_detach(worker);
@@ -1011,7 +1032,7 @@ struct CModInfo {
 };
 extern "C" __attribute__((visibility("default"))) void setup(CModInfo* info) {
     info->id = "universal-lib";
-    info->version = "1.0.4";
-    info->version_long = 4;
+    info->version = "1.0.5";
+    info->version_long = 5;
 }
 extern "C" __attribute__((visibility("default"))) void load() { install_hooks(); }

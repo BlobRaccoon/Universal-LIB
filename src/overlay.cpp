@@ -28,12 +28,12 @@
 #include <unistd.h>
 
 #include "core.h"
+#include "stats.h"
 
 namespace {
 
 constexpr char kLogTag[] = "UniversalLIB";
 constexpr char kSurfaceExtension[] = "XR_KHR_android_surface_swapchain";
-constexpr uint32_t kHistorySize = 300;
 constexpr size_t kMaxLayers = 64;
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, kLogTag, __VA_ARGS__)
@@ -92,9 +92,7 @@ constexpr uint32_t kPanelWidth = 768;
 constexpr uint32_t kPanelHeight = 384;
 float gRefreshRate = 90.0F;
 XrTime gPreviousDisplayTime = 0;
-std::array<double, kHistorySize> gFrameTimes{};
-uint32_t gFrameCount = 0;
-uint32_t gFrameCursor = 0;
+FrameStats gFrameStats;
 uint64_t gLastDrawNs = 0;
 uint64_t gPanelLastDrawNs = 0;
 bool gCounterReady = false;
@@ -331,29 +329,6 @@ void draw_text(ANativeWindow_Buffer* buffer, int x, int y, const char* text, int
     }
 }
 
-double average_frame_ms() {
-    if (gFrameCount == 0) return 0.0;
-    double sum = 0.0;
-    for (uint32_t i = 0; i < gFrameCount; ++i) sum += gFrameTimes[i];
-    return sum / gFrameCount;
-}
-
-double latest_frame_ms() {
-    if (gFrameCount == 0) return 0.0;
-    return gFrameTimes[(gFrameCursor + kHistorySize - 1) % kHistorySize];
-}
-
-double one_percent_low() {
-    if (gFrameCount == 0) return 0.0;
-    std::array<double, kHistorySize> sorted = gFrameTimes;
-    const uint32_t worst = std::max(1U, gFrameCount / 100U);
-    std::partial_sort(sorted.begin(), sorted.begin() + worst, sorted.begin() + gFrameCount,
-                      [](double first, double second) { return first > second; });
-    double sum = 0.0;
-    for (uint32_t i = 0; i < worst; ++i) sum += sorted[i];
-    return sum > 0.0 ? 1000.0 * worst / sum : 0.0;
-}
-
 void toggle_from_actions() {
     bool grip = false;
     bool trigger = false;
@@ -390,9 +365,9 @@ bool draw_surface(ANativeWindow* window, bool detailed, char* failure, size_t fa
         auto* row = static_cast<uint32_t*>(buffer.bits) + y * buffer.stride;
         for (int x = 0; x < buffer.width; ++x) row[x] = 0xB9000000U;
     }
-    const double averageMs = average_frame_ms();
-    const double currentMs = latest_frame_ms();
-    const double low = one_percent_low();
+    const double averageMs = gFrameStats.average_ms();
+    const double currentMs = gFrameStats.latest_ms();
+    const double low = gFrameStats.one_percent_low();
     const float fps = averageMs > 0.0 ? static_cast<float>(1000.0 / averageMs) : 0.0F;
     char text[192];
     if (!detailed) {
@@ -787,8 +762,7 @@ XrResult XRAPI_CALL hook_create_session(XrInstance instance,
         return result;
     }
     gSession = *session;
-    gFrameCount = 0;
-    gFrameCursor = 0;
+    gFrameStats.reset();
     gPreviousDisplayTime = 0;
     gLastDrawNs = 0;
     gPanelLastDrawNs = 0;
@@ -823,9 +797,7 @@ XrResult XRAPI_CALL hook_end_frame(XrSession session, const XrFrameEndInfo* endI
         endInfo->displayTime > gPreviousDisplayTime) {
         const double milliseconds =
             static_cast<double>(endInfo->displayTime - gPreviousDisplayTime) / 1000000.0;
-        gFrameTimes[gFrameCursor] = milliseconds;
-        gFrameCursor = (gFrameCursor + 1) % kHistorySize;
-        gFrameCount = std::min(gFrameCount + 1, kHistorySize);
+        gFrameStats.add(milliseconds);
     }
     gPreviousDisplayTime = endInfo->displayTime;
     char drawFailure[160] = {};

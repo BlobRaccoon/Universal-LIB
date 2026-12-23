@@ -82,6 +82,7 @@ add_library(universal_lib SHARED
     src/core.cpp
     src/entry_sl2.cpp
     src/overlay.cpp
+    src/render_gles.cpp
 )
 target_include_directories(universal_lib PRIVATE "${openxr_headers_SOURCE_DIR}/include")
 target_compile_definitions(universal_lib PRIVATE
@@ -90,5 +91,5 @@ target_compile_definitions(universal_lib PRIVATE
     XR_USE_GRAPHICS_API_VULKAN
 )
 target_compile_options(universal_lib PRIVATE -Wall -Wextra -Werror)
-target_link_libraries(universal_lib PRIVATE dobby_static android log dl)
+target_link_libraries(universal_lib PRIVATE dobby_static android log dl EGL GLESv2)
 set_target_properties(universal_lib PROPERTIES OUTPUT_NAME "universal_lib")

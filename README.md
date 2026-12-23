@@ -68,8 +68,16 @@ The mod creates `universal-lib.ini` in `/sdcard/Android/data/<package>/files/`. 
 | `width_m` | Status window width in metres |
 | `update_ms` | Minimum time between redraws |
 | `visible` | `1` shows the window at startup, `0` hides it |
+| `renderer` | `auto`, `surface`, or `gles`; `vulkan` is not implemented yet |
+| `backend` | `auto` or `openxr`; `vrapi` is not implemented yet |
 
 Restart the game after editing.
+
+On this development branch, `auto` attempts a regular GLES swapchain in an
+OpenGL ES session and falls back to the Android surface renderer if swapchain
+setup fails. Vulkan sessions still use the existing surface renderer. The new
+GLES renderer needs headset testing, especially context restoration and image
+orientation.
 
 ## Reading the numbers
 

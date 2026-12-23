@@ -24,6 +24,7 @@
 
 #include "config.h"
 #include "core.h"
+#include "render_gles.h"
 #include "stats.h"
 
 namespace {
@@ -73,6 +74,13 @@ constexpr uint32_t kCounterWidth = 384;
 constexpr uint32_t kCounterHeight = 96;
 constexpr uint32_t kPanelWidth = 768;
 constexpr uint32_t kPanelHeight = 384;
+GlesRenderer gGlesRenderer;
+GlesSurface gGlesCounter;
+GlesSurface gGlesPanel;
+bool gUseGles = false;
+XrGraphicsBindingOpenGLESAndroidKHR gGlesBinding{};
+GlesXrFunctions gGlesXr;
+std::array<uint32_t, kPanelWidth * kPanelHeight> gPixels{};
 float gRefreshRate = 90.0F;
 XrTime gPreviousDisplayTime = 0;
 FrameStats gFrameStats;
@@ -320,6 +328,17 @@ bool draw_surface(ANativeWindow* window, bool detailed, char* failure, size_t fa
     return true;
 }
 
+GlesDrawResult draw_gles(GlesSurface& surface, bool detailed, char* failure, size_t failureSize) {
+    ANativeWindow_Buffer buffer{};
+    buffer.width = static_cast<int32_t>(surface.width);
+    buffer.height = static_cast<int32_t>(surface.height);
+    buffer.stride = buffer.width;
+    buffer.format = WINDOW_FORMAT_RGBA_8888;
+    buffer.bits = gPixels.data();
+    render_text_to_buffer(buffer, detailed);
+    return gGlesRenderer.upload(surface, gPixels.data(), failure, failureSize);
+}
+
 bool draw_overlay_if_due(char* failure, size_t failureSize) {
     if (!gCounterReady) return true;
     const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -329,18 +348,26 @@ bool draw_overlay_if_due(char* failure, size_t failureSize) {
         float rate = 0.0F;
         if (gGetRefreshRate && XR_SUCCEEDED(gGetRefreshRate(gSession, &rate)) && rate > 0.0F)
             gRefreshRate = rate;
-        if (!draw_surface(gCounterWindow, false, failure, failureSize)) {
+        GlesDrawResult result = GlesDrawResult::Drawn;
+        if (gUseGles) result = draw_gles(gGlesCounter, false, failure, failureSize);
+        else if (!draw_surface(gCounterWindow, false, failure, failureSize)) result = GlesDrawResult::Failed;
+        if (result == GlesDrawResult::Failed) {
             char counterFailure[128];
             std::snprintf(counterFailure, sizeof(counterFailure), "%s", failure);
             std::snprintf(failure, failureSize, "FPS counter: %.120s", counterFailure);
             return false;
         }
-        gCounterHasImage = true;
-        gLastDrawNs = now;
+        if (result == GlesDrawResult::Drawn) {
+            gCounterHasImage = true;
+            gLastDrawNs = now;
+        }
     }
     if (gVisible.load(std::memory_order_relaxed) && gPanelReady &&
         (!gPanelLastDrawNs || now - gPanelLastDrawNs >= updateInterval)) {
-        if (!draw_surface(gPanelWindow, true, failure, failureSize)) {
+        GlesDrawResult result = GlesDrawResult::Drawn;
+        if (gUseGles) result = draw_gles(gGlesPanel, true, failure, failureSize);
+        else if (!draw_surface(gPanelWindow, true, failure, failureSize)) result = GlesDrawResult::Failed;
+        if (result == GlesDrawResult::Failed) {
             char panelFailure[160];
             std::snprintf(panelFailure, sizeof(panelFailure), "Status window: %.120s", failure);
             gPanelReady = false;
@@ -348,8 +375,10 @@ bool draw_overlay_if_due(char* failure, size_t failureSize) {
             report("STOPPED: could not draw status window: %s", panelFailure);
             return true;
         }
-        gPanelHasImage = true;
-        gPanelLastDrawNs = now;
+        if (result == GlesDrawResult::Drawn) {
+            gPanelHasImage = true;
+            gPanelLastDrawNs = now;
+        }
     }
     return true;
 }
@@ -374,6 +403,17 @@ void load_instance_functions(XrInstance instance) {
             reinterpret_cast<PFN_xrCreateSwapchainAndroidSurfaceKHR>(function);
     if (lookup("xrGetDisplayRefreshRateFB", &function))
         gGetRefreshRate = reinterpret_cast<GetRefreshRateFn>(function);
+#define LOAD_GLES(field, name) \
+    gGlesXr.field = nullptr; \
+    if (lookup(#name, &function)) gGlesXr.field = reinterpret_cast<PFN_##name>(function)
+    LOAD_GLES(formats, xrEnumerateSwapchainFormats);
+    LOAD_GLES(create, xrCreateSwapchain);
+    LOAD_GLES(destroy, xrDestroySwapchain);
+    LOAD_GLES(images, xrEnumerateSwapchainImages);
+    LOAD_GLES(acquire, xrAcquireSwapchainImage);
+    LOAD_GLES(wait, xrWaitSwapchainImage);
+    LOAD_GLES(release, xrReleaseSwapchainImage);
+#undef LOAD_GLES
 }
 
 void destroy_overlay_resources() {
@@ -381,6 +421,14 @@ void destroy_overlay_resources() {
     gPanelReady = false;
     gCounterHasImage = false;
     gPanelHasImage = false;
+    if (gUseGles) {
+        gGlesRenderer.destroy_surface(gGlesCounter);
+        gGlesRenderer.destroy_surface(gGlesPanel);
+        gGlesRenderer.destroy();
+        gCounterSwapchain = XR_NULL_HANDLE;
+        gPanelSwapchain = XR_NULL_HANDLE;
+        gUseGles = false;
+    }
     if (gCounterWindow) ANativeWindow_release(gCounterWindow);
     if (gPanelWindow) ANativeWindow_release(gPanelWindow);
     gCounterWindow = nullptr;
@@ -449,22 +497,55 @@ bool create_surface_swapchain(XrSession session, uint32_t width, uint32_t height
 void create_overlay_resources(XrSession session) {
     load_config(data_dir(), gConfig);
     gVisible.store(gConfig.visible, std::memory_order_relaxed);
-    if (!gSurfaceExtensionEnabled.load()) {
-        report("CANNOT RUN: runtime rejected XR_KHR_android_surface_swapchain");
+    if (!gCreateReferenceSpace) {
+        report("CANNOT RUN: xrCreateReferenceSpace is missing");
         return;
     }
-    if (!gCreateAndroidSurfaceSwapchain || !gCreateReferenceSpace || !gJavaVm) {
-        report("CANNOT RUN: required OpenXR functions or Java VM are missing");
+    const GraphicsApi api = gGraphicsApi.load(std::memory_order_relaxed);
+    if (gConfig.renderer == Renderer::Vulkan) {
+        report("CANNOT RUN: Vulkan binding renderer is not implemented");
         return;
     }
-    if (!create_surface_swapchain(session, kCounterWidth, kCounterHeight,
-                                  &gCounterSwapchain, &gCounterWindow, "counter")) return;
-    gCounterReady = true;
-    if (!create_surface_swapchain(session, kPanelWidth, kPanelHeight,
-                                  &gPanelSwapchain, &gPanelWindow, "status")) {
-        gPanelReady = false;
-    } else {
-        gPanelReady = true;
+    if (gConfig.renderer == Renderer::Gles && api != GraphicsApi::OpenGLES) {
+        report("CANNOT RUN: renderer=gles requires an OpenGL ES session");
+        return;
+    }
+    char fallback[160] = {};
+    if (api == GraphicsApi::OpenGLES && gConfig.renderer != Renderer::Surface) {
+        const bool ok = gGlesRenderer.init(session, gGlesBinding, gGlesXr, fallback, sizeof(fallback)) &&
+            gGlesRenderer.create_surface(gGlesCounter, kCounterWidth, kCounterHeight,
+                                         fallback, sizeof(fallback)) &&
+            gGlesRenderer.create_surface(gGlesPanel, kPanelWidth, kPanelHeight,
+                                         fallback, sizeof(fallback));
+        if (ok) {
+            gUseGles = true;
+            gCounterSwapchain = gGlesCounter.swapchain;
+            gPanelSwapchain = gGlesPanel.swapchain;
+            gCounterReady = true;
+            gPanelReady = true;
+            report("Renderer: gles (shared context)");
+        } else {
+            gGlesRenderer.destroy_surface(gGlesCounter);
+            gGlesRenderer.destroy_surface(gGlesPanel);
+            gGlesRenderer.destroy();
+            if (gConfig.renderer == Renderer::Gles) {
+                report("CANNOT RUN: %s", fallback);
+                return;
+            }
+        }
+    }
+    if (!gUseGles) {
+        if (!gSurfaceExtensionEnabled.load() || !gCreateAndroidSurfaceSwapchain || !gJavaVm) {
+            report("CANNOT RUN: surface renderer unavailable%s%s", fallback[0] ? "; " : "", fallback);
+            return;
+        }
+        if (fallback[0]) report("Renderer: surface (fallback: %s)", fallback);
+        else report("Renderer: surface");
+        if (!create_surface_swapchain(session, kCounterWidth, kCounterHeight,
+                                      &gCounterSwapchain, &gCounterWindow, "counter")) return;
+        gCounterReady = true;
+        gPanelReady = create_surface_swapchain(session, kPanelWidth, kPanelHeight,
+                                              &gPanelSwapchain, &gPanelWindow, "status");
     }
     XrReferenceSpaceCreateInfo spaceInfo{};
     spaceInfo.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO;
@@ -602,12 +683,15 @@ XrResult XRAPI_CALL hook_create_instance(const XrInstanceCreateInfo* createInfo,
         copy.enabledExtensionNames = names.data();
         return gOriginalCreateInstance(&copy, instance);
     };
-    XrResult result = attempt(true);
-    if (XR_FAILED(result)) result = attempt(false);
-    bool surfaceEnabled = XR_SUCCEEDED(result);
-    if (XR_FAILED(result)) {
-        surfaceEnabled = has_extension(createInfo, kSurfaceExtension);
+    XrResult result;
+    bool surfaceEnabled = has_extension(createInfo, kSurfaceExtension);
+    if (gConfig.renderer == Renderer::Gles || gConfig.renderer == Renderer::Vulkan) {
         result = gOriginalCreateInstance(createInfo, instance);
+    } else {
+        result = attempt(true);
+        if (XR_FAILED(result)) result = attempt(false);
+        surfaceEnabled = XR_SUCCEEDED(result) || surfaceEnabled;
+        if (XR_FAILED(result)) result = gOriginalCreateInstance(createInfo, instance);
     }
     if (XR_FAILED(result)) {
         report("Game's xrCreateInstance failed, XrResult=%d", result);
@@ -626,6 +710,12 @@ XrResult XRAPI_CALL hook_destroy_instance(XrInstance instance) {
     if (XR_FAILED(result)) log_xr("xrDestroyInstance", result);
     // Destroying the instance also destroys its sessions, spaces and swapchains.
     if (XR_SUCCEEDED(result)) {
+        if (gUseGles) {
+            gGlesCounter = {};
+            gGlesPanel = {};
+            gGlesRenderer.destroy();
+            gUseGles = false;
+        }
         gCounterSwapchain = XR_NULL_HANDLE;
         gPanelSwapchain = XR_NULL_HANDLE;
         gViewSpace = XR_NULL_HANDLE;
@@ -645,9 +735,11 @@ void set_graphics_api(const XrSessionCreateInfo* createInfo) {
     GraphicsApi api = GraphicsApi::Unknown;
     auto* node = createInfo ? reinterpret_cast<const XrBaseInStructure*>(createInfo->next) : nullptr;
     for (; node; node = node->next) {
-        if (node->type == XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR)
+        if (node->type == XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR) {
             api = GraphicsApi::OpenGLES;
-        else if (node->type == XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR)
+            gGlesBinding = *reinterpret_cast<const XrGraphicsBindingOpenGLESAndroidKHR*>(node);
+            gGlesBinding.next = nullptr;
+        } else if (node->type == XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR)
             api = GraphicsApi::Vulkan;
     }
     gGraphicsApi.store(api, std::memory_order_relaxed);
@@ -886,6 +978,11 @@ void* watch(void*) {
 
 void start_openxr_hooks() {
     report("Universal LIB 1.1.0 loaded");
+    load_config(data_dir(), gConfig);
+    if (gConfig.backend == Backend::VrApi) {
+        report("CANNOT RUN: VrApi backend is not implemented");
+        return;
+    }
     try_hook();
     pthread_t worker{};
     if (pthread_create(&worker, nullptr, watch, nullptr) == 0) pthread_detach(worker);

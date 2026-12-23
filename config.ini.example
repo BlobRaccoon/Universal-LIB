@@ -5,3 +5,7 @@ y=0.5
 width_m=0.52
 update_ms=250
 visible=1
+# auto, surface, gles or vulkan (vulkan is not implemented yet)
+renderer=auto
+# auto, openxr or vrapi (vrapi is not implemented yet)
+backend=auto

@@ -40,6 +40,11 @@ jobs:
           cp build/libuniversal_lib.so package/
           cd package
           zip -X -9 ../Universal-LIB.qmod mod.json libuniversal_lib.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Universal-LIB-qmod
+          path: Universal-LIB.qmod
+          if-no-files-found: error
       - name: Publish tagged QMOD release
         if: startsWith(github.ref, 'refs/tags/v')
         env:

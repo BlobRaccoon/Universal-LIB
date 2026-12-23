@@ -20,9 +20,9 @@ omits `packageId` so it is not tied to one game.
 
 Requires CMake 3.22+, Ninja, and Android NDK 27.2.12479018. The workflow installs
 the NDK with `sdkmanager`, downloads Dobby and Khronos OpenXR headers, then produces `build/libuniversal_lib.so` for
-`arm64-v8a`. GitHub Actions packages `Universal-LIB.qmod` on pushes to `main`,
-version tags, or manual dispatch; pushing a `v*` tag also publishes it as a
-GitHub release asset.
+`arm64-v8a`. GitHub Actions packages and uploads `Universal-LIB.qmod` on pushes
+to `main`, version tags, or manual dispatch; pushing a `v*` tag also publishes
+it as a GitHub release asset.
 
 ## Configuration
 

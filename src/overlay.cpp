@@ -17,6 +17,8 @@
 #include <cstring>
 #include <fstream>
 #include <mutex>
+#include <pthread.h>
+#include <unistd.h>
 
 namespace {
 
@@ -53,7 +55,6 @@ Config gConfig;
 std::atomic<bool> gVisible{true};
 std::atomic<bool> gSurfaceExtensionEnabled{false};
 std::atomic<bool> gGipaHooked{false};
-std::atomic<bool> gDlopenHooked{false};
 std::mutex gActionMutex;
 std::array<ActionSlot, 128> gActions{};
 bool gComboLatched = false;
@@ -93,8 +94,6 @@ PFN_xrDestroySwapchain gDestroySwapchain = nullptr;
 PFN_xrCreateSwapchainAndroidSurfaceKHR gCreateAndroidSurfaceSwapchain = nullptr;
 using GetRefreshRateFn = XrResult(XRAPI_PTR*)(XrSession, float*);
 GetRefreshRateFn gGetRefreshRate = nullptr;
-using DlopenFn = void* (*)(const char*, int);
-DlopenFn gOriginalDlopen = nullptr;
 
 XrResult XRAPI_CALL hook_gipa(XrInstance, const char*, PFN_xrVoidFunction*);
 XrResult XRAPI_CALL hook_create_instance(const XrInstanceCreateInfo*, XrInstance*);
@@ -109,43 +108,6 @@ XrResult XRAPI_CALL hook_get_action_boolean(XrSession, const XrActionStateGetInf
                                              XrActionStateBoolean*);
 XrResult XRAPI_CALL hook_get_action_float(XrSession, const XrActionStateGetInfo*,
                                            XrActionStateFloat*);
-
-void install_export_hook(void* handle, const char* name, void* replacement, void** original) {
-    void* target = dlsym(handle, name);
-    if (!target) return;
-    const int status = DobbyHook(target, replacement, original);
-    if (status != 0) LOGE("DobbyHook(%s) failed: %d", name, status);
-}
-
-void install_openxr_export_hooks(void* handle) {
-    install_export_hook(handle, "xrCreateInstance",
-                        reinterpret_cast<void*>(hook_create_instance),
-                        reinterpret_cast<void**>(&gOriginalCreateInstance));
-    install_export_hook(handle, "xrDestroyInstance",
-                        reinterpret_cast<void*>(hook_destroy_instance),
-                        reinterpret_cast<void**>(&gOriginalDestroyInstance));
-    install_export_hook(handle, "xrCreateSession",
-                        reinterpret_cast<void*>(hook_create_session),
-                        reinterpret_cast<void**>(&gOriginalCreateSession));
-    install_export_hook(handle, "xrDestroySession",
-                        reinterpret_cast<void*>(hook_destroy_session),
-                        reinterpret_cast<void**>(&gOriginalDestroySession));
-    install_export_hook(handle, "xrEndFrame", reinterpret_cast<void*>(hook_end_frame),
-                        reinterpret_cast<void**>(&gOriginalEndFrame));
-    install_export_hook(handle, "xrCreateAction", reinterpret_cast<void*>(hook_create_action),
-                        reinterpret_cast<void**>(&gOriginalCreateAction));
-    install_export_hook(handle, "xrDestroyAction", reinterpret_cast<void*>(hook_destroy_action),
-                        reinterpret_cast<void**>(&gOriginalDestroyAction));
-    install_export_hook(handle, "xrSuggestInteractionProfileBindings",
-                        reinterpret_cast<void*>(hook_suggest_bindings),
-                        reinterpret_cast<void**>(&gOriginalSuggestBindings));
-    install_export_hook(handle, "xrGetActionStateBoolean",
-                        reinterpret_cast<void*>(hook_get_action_boolean),
-                        reinterpret_cast<void**>(&gOriginalGetActionStateBoolean));
-    install_export_hook(handle, "xrGetActionStateFloat",
-                        reinterpret_cast<void*>(hook_get_action_float),
-                        reinterpret_cast<void**>(&gOriginalGetActionStateFloat));
-}
 
 bool has_extension(const XrInstanceCreateInfo* info, const char* extension) {
     if (!info) return false;
@@ -773,33 +735,29 @@ bool install_gipa_hook(void* handle) {
     }
     gOriginalGipa = reinterpret_cast<PFN_xrGetInstanceProcAddr>(original);
     LOGI("Hooked xrGetInstanceProcAddr");
-    install_openxr_export_hooks(handle);
     return true;
 }
 
-void* hook_dlopen(const char* filename, int flags) {
-    void* handle = gOriginalDlopen ? gOriginalDlopen(filename, flags) : nullptr;
-    if (handle && filename && std::strstr(filename, "libopenxr_loader.so"))
-        install_gipa_hook(handle);
-    return handle;
+void* wait_for_openxr_loader(void*) {
+    for (uint32_t attempt = 0; attempt < 300; ++attempt) {
+        if (install_gipa_hook(nullptr)) return nullptr;
+        void* loader = dlopen("libopenxr_loader.so", RTLD_NOW | RTLD_NOLOAD);
+        if (loader && install_gipa_hook(loader)) return nullptr;
+        usleep(100000);
+    }
+    LOGW("OpenXR loader was not found; leaving the game unmodified");
+    return nullptr;
 }
 
 void install_hooks() {
-    void* dlopenTarget = dlsym(RTLD_DEFAULT, "dlopen");
-    if (dlopenTarget && !gDlopenHooked.exchange(true, std::memory_order_acq_rel)) {
-        void* original = nullptr;
-        const int status = DobbyHook(dlopenTarget, reinterpret_cast<void*>(hook_dlopen), &original);
-        if (status == 0) {
-            gOriginalDlopen = reinterpret_cast<DlopenFn>(original);
-        } else {
-            gDlopenHooked.store(false, std::memory_order_release);
-            LOGE("DobbyHook(dlopen) failed: %d", status);
-        }
-    }
     if (install_gipa_hook(nullptr)) return;
-    void* loader = dlopen("libopenxr_loader.so", RTLD_NOW);
-    if (loader) install_gipa_hook(loader);
-    else LOGW("OpenXR loader not loaded yet; waiting for dlopen");
+    pthread_t worker{};
+    const int status = pthread_create(&worker, nullptr, wait_for_openxr_loader, nullptr);
+    if (status != 0) {
+        LOGE("Could not start OpenXR loader watcher: %d", status);
+        return;
+    }
+    pthread_detach(worker);
 }
 
 __attribute__((constructor)) void on_load() {

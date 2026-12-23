@@ -33,20 +33,13 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --parallel 2
-      - name: Package QMOD
-        run: |
-          mkdir -p package
-          cp mod.json package/mod.json
-          cp build/libuniversal_lib.so package/
-          cd package
-          zip -X -9 ../Universal-LIB.qmod mod.json libuniversal_lib.so
       - uses: actions/upload-artifact@v4
         with:
-          name: Universal-LIB-qmod
-          path: Universal-LIB.qmod
+          name: Universal-LIB-arm64-v8a
+          path: build/libuniversal_lib.so
           if-no-files-found: error
-      - name: Publish tagged QMOD release
+      - name: Publish tagged shared library
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" Universal-LIB.qmod --title "Universal LIB $GITHUB_REF_NAME"
+        run: gh release create "$GITHUB_REF_NAME" build/libuniversal_lib.so --title "Universal LIB $GITHUB_REF_NAME"

@@ -1,28 +1,31 @@
 # Universal LIB
 
-An arm64-v8a C++17 Scotland2/QuestPatcher native library that hooks the OpenXR
-loader and attempts to add a head-locked FPS/performance quad. It uses
+An arm64-v8a C++17 Scotland2 native library that hooks the OpenXR loader and
+attempts to add a head-locked FPS/performance quad. It is intended for Unity
+OpenXR titles, including Animal Company and GTag-style movement games. It uses
 `XR_KHR_android_surface_swapchain` and writes pixels to the returned Android
 `Surface`; it does not depend on the game's OpenGL ES or Vulkan renderer.
 
 ## Compatibility
 
-This is a best-effort native mod, not a universal Unity plugin. The target must
-load Scotland2 native libraries, use `libopenxr_loader.so`, enable
+This is a best-effort native mod, not a universal Unity plugin. Each target game
+must load Scotland2 native libraries, use `libopenxr_loader.so`, enable
 `XR_KHR_android_surface_swapchain`, and expose its Android activity in
-`XrInstanceCreateInfoAndroidKHR`. If the extension or surface creation is
-unavailable, the mod logs the `XrResult` and passes the original OpenXR calls
-through without an overlay. A QuestPatcher package can be installed only where
-Scotland2 is available and configured for that app; the manifest intentionally
-omits `packageId` so it is not tied to one game.
+`XrInstanceCreateInfoAndroidKHR`. If any requirement is missing, the mod logs
+the failure and passes the original OpenXR calls through without an overlay.
+It does not inject itself into games or install game-specific patches.
 
 ## Build
 
 Requires CMake 3.22+, Ninja, and Android NDK 27.2.12479018. The workflow installs
 the NDK with `sdkmanager`, downloads Dobby and Khronos OpenXR headers, then produces `build/libuniversal_lib.so` for
-`arm64-v8a`. GitHub Actions packages and uploads `Universal-LIB.qmod` on pushes
-to `main`, version tags, or manual dispatch; pushing a `v*` tag also publishes
-it as a GitHub release asset.
+`arm64-v8a`. GitHub Actions uploads only `libuniversal_lib.so` as a downloadable
+artifact on pushes to `main`, version tags, or manual dispatch; pushing a `v*`
+tag also publishes the standalone library as a GitHub release asset. There is
+no QMOD packaging step.
+
+Install the `.so` using the target game's Scotland2-compatible mod setup. A
+plain `.so` is not itself a QuestPatcher `.qmod` installer package.
 
 ## Configuration
 

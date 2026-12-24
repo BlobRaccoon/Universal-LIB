@@ -6,13 +6,10 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
-import android.content.res.ColorStateList;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -40,16 +37,9 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends Activity {
-    private static final int BACKGROUND = Color.rgb(0, 0, 0);
-    private static final int CARD = Color.rgb(27, 31, 42);
-    private static final int CARD_HIGH = Color.rgb(27, 31, 42);
-    private static final int OUTLINE = Color.rgb(86, 97, 127);
-    private static final int ACCENT = Color.rgb(53, 196, 90);
-    private static final int ON_ACCENT = Color.rgb(16, 20, 31);
-    private static final int ROOT = Color.rgb(155, 123, 255);
-    private static final int FAIL = Color.rgb(255, 90, 82);
-    private static final int TEXT = Color.WHITE;
-    private static final int MUTED = Color.rgb(202, 209, 224);
+    private static final int BACKGROUND = Color.rgb(250, 250, 250);
+    private static final int TEXT = Color.rgb(32, 33, 36);
+    private static final int MUTED = Color.rgb(95, 99, 104);
     private static final String ROOT_CHECK = "if [ \"$(id -u)\" != 0 ]; then "
             + "echo 'ERROR: su did not provide root. Check root access for Universal LIB Launcher.'; "
             + "exit 13; fi\n";
@@ -64,8 +54,6 @@ public final class MainActivity extends Activity {
     private LinearLayout toolsPanel;
     private Button homeTab;
     private Button toolsTab;
-    private Typeface headingFont;
-    private Typeface bodyFont;
 
     private static final class Game {
         final String label;
@@ -83,32 +71,23 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        headingFont = Typeface.createFromAsset(getAssets(), "fonts/ChakraPetch-Bold.ttf");
-        bodyFont = Typeface.createFromAsset(getAssets(), "fonts/AtkinsonHyperlegible-Regular.ttf");
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        getWindow().getDecorView().setBackgroundColor(BACKGROUND);
-        layout.setBackground(new ControllerPattern(this, headingFont));
+        layout.setBackgroundColor(BACKGROUND);
         layout.setPadding(dp(24), dp(20), dp(24), dp(20));
 
-        TextView title = text("UNIVERSAL LIB", 28, TEXT);
-        title.setTypeface(headingFont);
-        title.setBackgroundColor(BACKGROUND);
+        TextView title = text("Universal LIB", 24, TEXT);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         layout.addView(title);
 
-        View titleRule = new View(this);
-        titleRule.setBackgroundColor(ACCENT);
-        layout.addView(titleRule, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(6)));
-        TextView subtitle = text("QUEST LAUNCHER  /  EXPERIMENTAL", 12, MUTED);
-        subtitle.setBackgroundColor(BACKGROUND);
-        subtitle.setPadding(0, dp(8), 0, dp(12));
+        TextView subtitle = text("Experimental Quest launcher", 14, MUTED);
+        subtitle.setPadding(0, dp(4), 0, dp(12));
         layout.addView(subtitle);
 
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
-        homeTab = button("Launcher", false);
-        toolsTab = button("Tools", false);
+        homeTab = button("Launcher");
+        toolsTab = button("Tools");
         LinearLayout.LayoutParams firstTab = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         firstTab.setMargins(0, 0, dp(6), 0);
@@ -132,72 +111,52 @@ public final class MainActivity extends Activity {
         homePanel = panel();
         content.addView(homePanel);
         TextView section = text("Game overlay", 22, TEXT);
-        section.setTypeface(headingFont);
-        section.setBackgroundColor(BACKGROUND);
+        section.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         homePanel.addView(section);
         TextView warning = text("Experimental: the overlay has crashed games before. "
                 + "Use only with games that allow mods. Root is required.", 14, MUTED);
-        warning.setBackgroundColor(BACKGROUND);
         warning.setPadding(0, dp(8), 0, dp(20));
         homePanel.addView(warning);
 
-        TextView rootLabel = text("ROOT ACCESS  /  REQUIRED", 12, ROOT);
-        rootLabel.setTypeface(headingFont);
-        rootLabel.setBackgroundColor(BACKGROUND);
+        TextView rootLabel = text("Root access required", 14, MUTED);
         homePanel.addView(rootLabel);
-        Button checkRoot = button("Check root access", false);
+        Button checkRoot = button("Check root access");
         checkRoot.setOnClickListener(v -> checkRoot(checkRoot));
         addSpaced(homePanel, checkRoot, 8);
 
-        TextView chooseLabel = text("SELECT A GAME", 12, ACCENT);
-        chooseLabel.setTypeface(headingFont);
-        chooseLabel.setBackgroundColor(BACKGROUND);
+        TextView chooseLabel = text("Select a game", 14, MUTED);
         addSpaced(homePanel, chooseLabel, 20);
         selector = new Spinner(this);
-        selector.setBackground(rounded(BACKGROUND));
         selector.setPadding(dp(14), dp(4), dp(14), dp(4));
         selector.setMinimumHeight(dp(56));
         addSpaced(homePanel, selector, 8);
         populateGames();
 
-        launchButton = button("Launch with FPS overlay", true);
+        launchButton = button("Launch with FPS overlay");
         launchButton.setEnabled(!games.isEmpty());
         launchButton.setOnClickListener(v -> confirmLaunch());
         addSpaced(homePanel, launchButton, 16);
 
-        stopButton = button("Stop launched game", false);
-        stopButton.setBackground(buttonBackground(FAIL));
-        stopButton.setTextColor(ON_ACCENT);
+        stopButton = button("Stop launched game");
         stopButton.setEnabled(false);
         stopButton.setOnClickListener(v -> stopGame());
         addSpaced(homePanel, stopButton, 10);
 
-        Button copyButton = button("Copy launcher status", false);
+        Button copyButton = button("Copy launcher status");
         copyButton.setOnClickListener(v -> {
             ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             clipboard.setPrimaryClip(ClipData.newPlainText("Universal LIB status", status.getText()));
         });
         addSpaced(homePanel, copyButton, 10);
 
-        TextView statusHeading = text("LAUNCHER STATUS", 12, ACCENT);
-        statusHeading.setTypeface(headingFont);
-        statusHeading.setBackgroundColor(BACKGROUND);
+        TextView statusHeading = text("Launcher status", 14, MUTED);
         addSpaced(homePanel, statusHeading, 22);
         status = text("", 14, MUTED);
         status.setPadding(dp(16), dp(16), dp(16), dp(16));
-        status.setBackgroundColor(CARD);
+        status.setBackgroundColor(Color.rgb(238, 240, 243));
         status.setText(games.isEmpty() ? "No launchable games or apps found." : "Choose a game.");
         status.setTextIsSelectable(true);
-        LinearLayout statusRow = new LinearLayout(this);
-        statusRow.setOrientation(LinearLayout.HORIZONTAL);
-        statusRow.setBackgroundColor(CARD);
-        View statusBar = new View(this);
-        statusBar.setBackgroundColor(ROOT);
-        statusRow.addView(statusBar, new LinearLayout.LayoutParams(dp(10),
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        statusRow.addView(status, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        addSpaced(homePanel, statusRow, 8);
+        addSpaced(homePanel, status, 8);
 
         toolsPanel = panel();
         content.addView(toolsPanel);
@@ -219,14 +178,6 @@ public final class MainActivity extends Activity {
         return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
 
-    private GradientDrawable rounded(int color) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(color);
-        shape.setCornerRadii(new float[]{dp(2), dp(2), dp(14), dp(14),
-                dp(2), dp(2), dp(2), dp(2)});
-        return shape;
-    }
-
     private void addSpaced(LinearLayout parent, View child, int topMargin) {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -239,31 +190,17 @@ public final class MainActivity extends Activity {
         view.setText(value);
         view.setTextSize(size);
         view.setTextColor(color);
-        view.setTypeface(bodyFont);
         return view;
     }
 
-    private Button button(String label, boolean primary) {
+    private Button button(String label) {
         Button button = new Button(this);
         button.setText(label);
         button.setAllCaps(false);
         button.setTextSize(15);
-        button.setTypeface(headingFont);
-        int normalColor = primary ? ON_ACCENT : TEXT;
-        button.setTextColor(new ColorStateList(
-                new int[][]{new int[]{-android.R.attr.state_enabled}, new int[]{}},
-                new int[]{MUTED, normalColor}));
-        button.setBackground(buttonBackground(primary ? ACCENT : CARD_HIGH));
         button.setPadding(dp(18), dp(12), dp(18), dp(12));
         button.setMinHeight(dp(56));
         return button;
-    }
-
-    private RippleDrawable buttonBackground(int color) {
-        GradientDrawable background = rounded(color);
-        background.setStroke(dp(2), ON_ACCENT);
-        return new RippleDrawable(ColorStateList.valueOf(Color.argb(70, 58, 168, 245)),
-                background, null);
     }
 
     private LinearLayout panel() {
@@ -276,8 +213,6 @@ public final class MainActivity extends Activity {
     private void showTools(boolean tools) {
         homePanel.setVisibility(tools ? View.GONE : View.VISIBLE);
         toolsPanel.setVisibility(tools ? View.VISIBLE : View.GONE);
-        homeTab.setTextColor(tools ? MUTED : TEXT);
-        toolsTab.setTextColor(tools ? TEXT : MUTED);
         homeTab.setAlpha(tools ? 0.7f : 1f);
         toolsTab.setAlpha(tools ? 1f : 0.7f);
     }
@@ -285,12 +220,10 @@ public final class MainActivity extends Activity {
     private void refreshTools() {
         toolsPanel.removeAllViews();
         TextView heading = text("Companion tools", 22, TEXT);
-        heading.setTypeface(headingFont);
-        heading.setBackgroundColor(BACKGROUND);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         toolsPanel.addView(heading);
         TextView description = text("Open an installed companion app. Unavailable apps are dimmed.",
                 14, MUTED);
-        description.setBackgroundColor(BACKGROUND);
         description.setPadding(0, dp(8), 0, dp(12));
         toolsPanel.addView(description);
         addTool("Tiramisu", new String[]{"tir.am.isu"}, new String[]{"tiramisu"});
@@ -300,7 +233,7 @@ public final class MainActivity extends Activity {
 
     private void addTool(String label, String[] packages, String[] labels) {
         Intent intent = findTool(packages, labels);
-        Button tool = button(label + (intent == null ? "  ·  Not found" : "  ·  Open"), false);
+        Button tool = button(label + (intent == null ? "  ·  Not found" : "  ·  Open"));
         tool.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         tool.setPadding(dp(18), dp(12), dp(18), dp(12));
         tool.setEnabled(intent != null);
@@ -372,7 +305,6 @@ public final class MainActivity extends Activity {
             @Override public View getDropDownView(int position, View convertView, ViewGroup parent) {
                 TextView view = (TextView) super.getDropDownView(position, convertView, parent);
                 view.setTextColor(TEXT);
-                view.setBackgroundColor(CARD_HIGH);
                 view.setPadding(dp(16), dp(14), dp(16), dp(14));
                 return view;
             }

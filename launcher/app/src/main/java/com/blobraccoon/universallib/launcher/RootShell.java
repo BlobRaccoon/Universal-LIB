@@ -1,6 +1,8 @@
 package com.blobraccoon.universallib.launcher;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 
 final class RootShell {
     interface Starter {
@@ -16,8 +18,19 @@ final class RootShell {
     private RootShell() {}
 
     static Process start(String command) throws IOException {
-        return start(command, (executable, script) -> new ProcessBuilder(executable, "-c", script)
-                .redirectErrorStream(true).start());
+        Process process = start(command, (executable, script) -> {
+            ProcessBuilder builder = "/system/bin/sh".equals(executable)
+                    ? new ProcessBuilder(executable, "-c", script)
+                    : new ProcessBuilder(executable);
+            return builder.redirectErrorStream(true).start();
+        });
+        try {
+            sendCommand(process.getOutputStream(), command);
+            return process;
+        } catch (IOException error) {
+            process.destroy();
+            throw error;
+        }
     }
 
     static Process start(String command, Starter starter) throws IOException {
@@ -32,14 +45,17 @@ final class RootShell {
             }
         }
         try {
-            return starter.start("/system/bin/sh", "exec /system/bin/su -c " + quote(command));
+            return starter.start("/system/bin/sh", "exec /system/bin/su");
         } catch (IOException error) {
             error.addSuppressed(missing);
             throw new IOException(MISSING + " Shell launch failed: " + error.getMessage(), error);
         }
     }
 
-    private static String quote(String text) {
-        return "'" + text.replace("'", "'\\''") + "'";
+    static void sendCommand(OutputStream output, String command) throws IOException {
+        try (OutputStream stream = output) {
+            stream.write((command + "\nexit $?\n").getBytes(StandardCharsets.UTF_8));
+            stream.flush();
+        }
     }
 }

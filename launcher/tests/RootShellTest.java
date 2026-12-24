@@ -1,6 +1,8 @@
 package com.blobraccoon.universallib.launcher;
 
 import java.io.IOException;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -27,8 +29,18 @@ public final class RootShellTest {
         });
         if (!attempted.equals(Arrays.asList("/system/bin/su", "/system/xbin/su", "su",
                 "/system/bin/sh"))) throw new AssertionError(attempted);
-        if (!commands.get(3).equals("exec /system/bin/su -c 'echo '\\''quoted'\\'''"))
+        if (!commands.get(3).equals("exec /system/bin/su"))
             throw new AssertionError(commands.get(3));
+        ByteArrayOutputStream input = new ByteArrayOutputStream();
+        RootShell.sendCommand(input, "echo 'quoted'");
+        if (!new String(input.toByteArray(), StandardCharsets.UTF_8)
+                .equals("echo 'quoted'\nexit $?\n")) throw new AssertionError(input);
+
+        Process shell = new ProcessBuilder("sh").start();
+        RootShell.sendCommand(shell.getOutputStream(), "printf 'a b'; false");
+        String output = new String(shell.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (!output.equals("a b") || shell.waitFor() != 1)
+            throw new AssertionError("Interactive command output or exit status incorrect");
 
         attempted.clear();
         try {

@@ -79,10 +79,12 @@ The launcher's status distinguishes a reported library load from a confirmed
 working overlay. Use **Check root access** to diagnose the `su` command.
 If it cannot be found even after granting access, root may be active only for
 another process, or `su` may not be exposed in this app's environment. Check
-Tiramisu's root status and SukiSU Nova's `su` compatibility setting. The app
-also tries starting `/system/bin/su` through Android's shell, without bypassing
-the root manager. If root is denied, approve access only if you trust the
-launcher. If the injector fails, its error appears in launcher status; a
+Tiramisu's root status and SukiSU Nova's `su` compatibility setting. The launcher starts an interactive `su` shell, similar to
+[libsu](https://github.com/topjohnwu/libsu), and also tries Android's shell if
+direct launch is unavailable. Neither route bypasses the root manager.
+Tiramisu itself may use an authorized ADB shell to invoke `su`; success there
+does not establish that the launcher app has the same access. If the injector
+fails, its error appears in launcher status; a
 bundled binary does not guarantee that the operating system permits it to
 execute. If the game crashes, stop using the overlay for that game; the
 existing crash is not yet diagnosed.
@@ -126,10 +128,6 @@ The injector is distributed by [Frida](https://frida.re/) under the
 [wxWindows Library Licence](https://github.com/frida/frida-core/blob/17.32.1/COPYING).
 The APK includes that notice and the LGPL 2.0 text; its corresponding Frida
 source is available at [frida-core 17.32.1](https://github.com/frida/frida-core/tree/17.32.1).
-
-The interface includes Chakra Petch and Atkinson Hyperlegible fonts under the
-SIL Open Font License 1.1. Their copyright and license texts are included in
-the APK under `assets/fonts/`.
 
 ## Repository layout
 

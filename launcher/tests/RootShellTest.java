@@ -18,6 +18,19 @@ public final class RootShellTest {
             throw new AssertionError(attempted);
 
         attempted.clear();
+        List<String> commands = new ArrayList<>();
+        RootShell.start("echo 'quoted'", (path, command) -> {
+            attempted.add(path);
+            commands.add(command);
+            if (!path.equals("/system/bin/sh")) throw new IOException("error=2, No such file");
+            return null;
+        });
+        if (!attempted.equals(Arrays.asList("/system/bin/su", "/system/xbin/su", "su",
+                "/system/bin/sh"))) throw new AssertionError(attempted);
+        if (!commands.get(3).equals("exec /system/bin/su -c 'echo '\\''quoted'\\'''"))
+            throw new AssertionError(commands.get(3));
+
+        attempted.clear();
         try {
             RootShell.start("id", (path, command) -> {
                 attempted.add(path);
@@ -25,9 +38,10 @@ public final class RootShellTest {
             });
             throw new AssertionError("Missing su was not reported");
         } catch (IOException error) {
-            if (!error.getMessage().contains("Root command (su) was not found"))
+            if (!error.getMessage().contains("cannot start su"))
                 throw new AssertionError(error);
-            if (!attempted.equals(Arrays.asList("/system/bin/su", "/system/xbin/su", "su")))
+            if (!attempted.equals(Arrays.asList("/system/bin/su", "/system/xbin/su", "su",
+                    "/system/bin/sh")))
                 throw new AssertionError(attempted);
         }
 

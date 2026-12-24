@@ -47,6 +47,7 @@ public final class MainActivity extends Activity {
     private static final int ACCENT = Color.rgb(53, 196, 90);
     private static final int ON_ACCENT = Color.rgb(16, 20, 31);
     private static final int ROOT = Color.rgb(155, 123, 255);
+    private static final int FAIL = Color.rgb(255, 90, 82);
     private static final int TEXT = Color.WHITE;
     private static final int MUTED = Color.rgb(202, 209, 224);
     private static final String ROOT_CHECK = "if [ \"$(id -u)\" != 0 ]; then "
@@ -63,6 +64,8 @@ public final class MainActivity extends Activity {
     private LinearLayout toolsPanel;
     private Button homeTab;
     private Button toolsTab;
+    private Typeface headingFont;
+    private Typeface bodyFont;
 
     private static final class Game {
         final String label;
@@ -80,13 +83,17 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        headingFont = Typeface.createFromAsset(getAssets(), "fonts/ChakraPetch-Bold.ttf");
+        bodyFont = Typeface.createFromAsset(getAssets(), "fonts/AtkinsonHyperlegible-Regular.ttf");
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setBackgroundColor(BACKGROUND);
+        getWindow().getDecorView().setBackgroundColor(BACKGROUND);
+        layout.setBackground(new ControllerPattern(this, headingFont));
         layout.setPadding(dp(24), dp(20), dp(24), dp(20));
 
         TextView title = text("UNIVERSAL LIB", 28, TEXT);
-        title.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        title.setTypeface(headingFont);
+        title.setBackgroundColor(BACKGROUND);
         layout.addView(title);
 
         View titleRule = new View(this);
@@ -94,6 +101,7 @@ public final class MainActivity extends Activity {
         layout.addView(titleRule, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(6)));
         TextView subtitle = text("QUEST LAUNCHER  /  EXPERIMENTAL", 12, MUTED);
+        subtitle.setBackgroundColor(BACKGROUND);
         subtitle.setPadding(0, dp(8), 0, dp(12));
         layout.addView(subtitle);
 
@@ -124,22 +132,26 @@ public final class MainActivity extends Activity {
         homePanel = panel();
         content.addView(homePanel);
         TextView section = text("Game overlay", 22, TEXT);
-        section.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        section.setTypeface(headingFont);
+        section.setBackgroundColor(BACKGROUND);
         homePanel.addView(section);
         TextView warning = text("Experimental: the overlay has crashed games before. "
                 + "Use only with games that allow mods. Root is required.", 14, MUTED);
+        warning.setBackgroundColor(BACKGROUND);
         warning.setPadding(0, dp(8), 0, dp(20));
         homePanel.addView(warning);
 
         TextView rootLabel = text("ROOT ACCESS  /  REQUIRED", 12, ROOT);
-        rootLabel.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        rootLabel.setTypeface(headingFont);
+        rootLabel.setBackgroundColor(BACKGROUND);
         homePanel.addView(rootLabel);
         Button checkRoot = button("Check root access", false);
         checkRoot.setOnClickListener(v -> checkRoot(checkRoot));
         addSpaced(homePanel, checkRoot, 8);
 
         TextView chooseLabel = text("SELECT A GAME", 12, ACCENT);
-        chooseLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        chooseLabel.setTypeface(headingFont);
+        chooseLabel.setBackgroundColor(BACKGROUND);
         addSpaced(homePanel, chooseLabel, 20);
         selector = new Spinner(this);
         selector.setBackground(rounded(BACKGROUND));
@@ -154,6 +166,8 @@ public final class MainActivity extends Activity {
         addSpaced(homePanel, launchButton, 16);
 
         stopButton = button("Stop launched game", false);
+        stopButton.setBackground(buttonBackground(FAIL));
+        stopButton.setTextColor(ON_ACCENT);
         stopButton.setEnabled(false);
         stopButton.setOnClickListener(v -> stopGame());
         addSpaced(homePanel, stopButton, 10);
@@ -166,14 +180,24 @@ public final class MainActivity extends Activity {
         addSpaced(homePanel, copyButton, 10);
 
         TextView statusHeading = text("LAUNCHER STATUS", 12, ACCENT);
-        statusHeading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        statusHeading.setTypeface(headingFont);
+        statusHeading.setBackgroundColor(BACKGROUND);
         addSpaced(homePanel, statusHeading, 22);
         status = text("", 14, MUTED);
         status.setPadding(dp(16), dp(16), dp(16), dp(16));
-        status.setBackground(rounded(BACKGROUND));
+        status.setBackgroundColor(CARD);
         status.setText(games.isEmpty() ? "No launchable games or apps found." : "Choose a game.");
         status.setTextIsSelectable(true);
-        addSpaced(homePanel, status, 8);
+        LinearLayout statusRow = new LinearLayout(this);
+        statusRow.setOrientation(LinearLayout.HORIZONTAL);
+        statusRow.setBackgroundColor(CARD);
+        View statusBar = new View(this);
+        statusBar.setBackgroundColor(ROOT);
+        statusRow.addView(statusBar, new LinearLayout.LayoutParams(dp(10),
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        statusRow.addView(status, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        addSpaced(homePanel, statusRow, 8);
 
         toolsPanel = panel();
         content.addView(toolsPanel);
@@ -215,6 +239,7 @@ public final class MainActivity extends Activity {
         view.setText(value);
         view.setTextSize(size);
         view.setTextColor(color);
+        view.setTypeface(bodyFont);
         return view;
     }
 
@@ -223,25 +248,28 @@ public final class MainActivity extends Activity {
         button.setText(label);
         button.setAllCaps(false);
         button.setTextSize(15);
-        button.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        button.setTypeface(headingFont);
         int normalColor = primary ? ON_ACCENT : TEXT;
         button.setTextColor(new ColorStateList(
                 new int[][]{new int[]{-android.R.attr.state_enabled}, new int[]{}},
                 new int[]{MUTED, normalColor}));
-        GradientDrawable background = rounded(primary ? ACCENT : CARD_HIGH);
-        if (!primary) background.setStroke(dp(1), OUTLINE);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(Color.argb(45, 255, 255, 255)),
-                background, null));
+        button.setBackground(buttonBackground(primary ? ACCENT : CARD_HIGH));
         button.setPadding(dp(18), dp(12), dp(18), dp(12));
         button.setMinHeight(dp(56));
         return button;
     }
 
+    private RippleDrawable buttonBackground(int color) {
+        GradientDrawable background = rounded(color);
+        background.setStroke(dp(2), ON_ACCENT);
+        return new RippleDrawable(ColorStateList.valueOf(Color.argb(70, 58, 168, 245)),
+                background, null);
+    }
+
     private LinearLayout panel() {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(24), dp(24), dp(24), dp(24));
-        panel.setBackground(rounded(CARD));
+        panel.setPadding(0, dp(12), 0, dp(24));
         return panel;
     }
 
@@ -257,10 +285,12 @@ public final class MainActivity extends Activity {
     private void refreshTools() {
         toolsPanel.removeAllViews();
         TextView heading = text("Companion tools", 22, TEXT);
-        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        heading.setTypeface(headingFont);
+        heading.setBackgroundColor(BACKGROUND);
         toolsPanel.addView(heading);
         TextView description = text("Open an installed companion app. Unavailable apps are dimmed.",
                 14, MUTED);
+        description.setBackgroundColor(BACKGROUND);
         description.setPadding(0, dp(8), 0, dp(12));
         toolsPanel.addView(description);
         addTool("Tiramisu", new String[]{"tir.am.isu"}, new String[]{"tiramisu"});
@@ -379,8 +409,9 @@ public final class MainActivity extends Activity {
                 String output = readOutput(process);
                 int exit = process.waitFor();
                 runOnUiThread(() -> status.setText(exit == 0 ? output
-                        : "Root check failed (exit " + exit + "). Check that root is active and "
-                        + "Universal LIB Launcher is allowed in SukiSU Nova.\n" + output));
+                        : "Root check failed (exit " + exit + "). A SukiSU Nova grant does not "
+                        + "guarantee su is exposed to this app. Check Tiramisu root status and "
+                        + "SukiSU's su compatibility setting.\n" + output));
             } catch (IOException | InterruptedException error) {
                 if (error instanceof InterruptedException) Thread.currentThread().interrupt();
                 runOnUiThread(() -> status.setText("Root check failed: " + error.getMessage()));

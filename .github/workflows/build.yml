@@ -3,7 +3,7 @@ name: Build Quest mod
 on:
   push:
     branches: [main]
-    tags: ["*"]
+    tags: ["[0-9]*", "v[0-9]*"]
   workflow_dispatch:
 
 permissions:

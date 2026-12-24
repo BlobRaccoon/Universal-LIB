@@ -1,54 +1,97 @@
 # Universal LIB
 
-An FPS overlay for Quest games that use OpenXR, built as an arm64-v8a Scotland2 native mod. It shows a small FPS counter and an optional status window.
+Universal LIB is an **experimental Quest FPS overlay** and rooted Android
+launcher. The launcher tries to start a selected game with the native overlay
+inside its process, without QuestPatcher or modifying the game's files.
 
-> **Note:** Despite the name, it won't work with every game. Only use it where mods are allowed. Online games may ban you for mods or overlays.
+> **Prototype:** The launcher has not been tested on a headset. The included
+> overlay has crashed Lethal Ape Redux and other games. This launcher does not
+> fix those crashes, and the overlay may not appear or the game may not start.
+> Use it only with games that allow mods.
 
-## Features
+## Download and install
 
-- Head-locked FPS counter
-- Status window with FPS, frame time, estimated 1% low, graphics API and errors
-- Colour-coded performance text
-- Supports OpenGL ES and Vulkan
-- Writes a status file explaining setup problems
+1. Download `Universal-LIB-Launcher.apk` from the
+   [experimental launcher release](https://github.com/BlobRaccoon/Universal-LIB/releases/tag/launcher-v0.1.0).
+2. Sideload the APK onto your Quest. It appears as **Universal LIB Launcher**
+   in your installed apps.
+3. Open it, select a permitted game, and choose **Launch with FPS overlay**.
+   Confirm the warning and approve the root request if you trust the app.
+4. If the game does not start or remains suspended, return to the launcher and
+   choose **Stop launched game**. Launcher status can be copied from the app.
 
-## Requirements
+The APK is a debug-signed prototype, not a production release. A future APK
+signed with a different key may require uninstalling this one before installing.
+Older releases contain standalone Scotland2 libraries rather than the launcher.
 
-- A game already patched with Scotland2 that loads `early_mods`
-- The game uses `libopenxr_loader.so`
-- For Vulkan sessions or `renderer=surface`, the headset runtime supports
-  `XR_KHR_android_surface_swapchain`; the experimental GLES renderer does not
-  require that extension
-- ADB on your computer
+## Requirements and compatibility
 
-VrApi games are not supported.
+- An arm64 Quest headset with root and an Android `su` command.
+- A Tiramisu installation that provides an executable
+  `/data/local/tmp/.tiramisu/frida-inject`. Availability varies by version;
+  some versions stage it when their scripts feature starts. If it is missing,
+  the launcher reports an error.
+- A game that permits mods and uses `libopenxr_loader.so`. Games using VrApi or
+  an incompatible OpenXR loader are not supported.
+- For the surface renderer, the runtime must support
+  `XR_KHR_android_surface_swapchain`.
 
-## Experimental rooted launcher
+The launcher uses the existing Tiramisu injector; it does not include Frida.
+Android access controls, incompatible injector versions, or injection timing
+may prevent the library from loading. No anti-cheat bypass or concealment is
+provided. Do not use the launcher where modding is prohibited.
 
-The separate launcher prototype attempts to start a selected app with the overlay,
-without patching the game. It requires root, a version of Tiramisu that stages
-`/data/local/tmp/.tiramisu/frida-inject`, and a game that permits modding. Some
-Tiramisu versions stage the injector when their scripts feature is started.
-If the injector is unavailable, the launcher reports an error.
+## Overlay
 
-The launcher and injector have not been tested on a headset. Android access
-controls, the injector version, or loading too late can prevent the overlay
-from working. The bundled overlay has previously crashed Lethal Ape Redux and
-other games; using this launcher does not fix those crashes. The launcher can
-force-stop the selected game after an injection attempt. It does not modify
-game files or bypass anti-cheat.
+The overlay is intended to show a head-locked FPS counter and an optional
+status panel with frame time, estimated 1% low, graphics API, and error status.
+Numbers are colored relative to the reported headset refresh rate; 90 Hz is
+used if it cannot be obtained. The estimate uses up to 300 recent frames.
 
-The `Build Quest launcher prototype` Actions workflow produces the experimental
-`Universal-LIB-launcher-prototype` APK artifact. Download and install it only
-if you accept these limitations. Approve root access only if you trust the app.
+Hold **left grip + left trigger** to toggle the status panel; the small counter
+is intended to remain visible. This depends on the game exposing and polling
+the corresponding OpenXR actions.
 
-## Download or build
+In an OpenGL ES session, `renderer=auto` tries the experimental GLES swapchain
+renderer and falls back to the Android surface renderer if setup fails. Vulkan
+sessions use the surface renderer, not a dedicated Vulkan renderer. Neither
+path has been verified with this launcher on a headset.
 
-Open the **Actions** tab, select a successful **Build Quest mod** run, and download the `Universal-LIB-arm64-v8a` artifact. Unzip it to get `libuniversal_lib.so`.
+### Configuration
 
-The workflow runs on pushes to `main`, on tags, or manually. Tagged builds also attach the `.so` to a release.
+The overlay attempts to create `universal-lib.ini` under
+`/sdcard/Android/data/<game-package>/files/`. Restart the game after editing.
+See [`config.ini.example`](config.ini.example).
 
-To build locally you need CMake 3.22+, Ninja, Git and Android NDK 27.2.12479018:
+| Setting | Meaning |
+| --- | --- |
+| `x`, `y` | Status panel position, from 0 to 1 |
+| `width_m` | Panel width in metres |
+| `update_ms` | Minimum time between redraws |
+| `visible` | `1` shows the panel at startup; `0` hides it |
+| `renderer` | `auto`, `surface`, or `gles`; `vulkan` is not implemented |
+| `backend` | `auto` or `openxr`; `vrapi` is not implemented |
+
+## Troubleshooting
+
+The launcher's status distinguishes a reported library load from a confirmed
+working overlay. If the injector is missing, check your Tiramisu version and
+its scripts feature. If root is denied, approve access only if you trust the
+launcher. If the game crashes, stop using the overlay for that game; the
+existing crash is not yet diagnosed.
+
+When available, the overlay writes `universal-lib-status.txt` in the same game
+files directory as the configuration and logs under the `UniversalLIB` tag.
+The absence of a file does not establish whether the game loaded the library.
+
+## Building
+
+The [launcher build workflow](.github/workflows/launcher.yml) builds the
+arm64 native library and debug APK. Its Actions artifact is named
+`Universal-LIB-launcher-prototype`.
+
+For a local native build, install CMake 3.22+, Ninja, Git and Android NDK
+27.2.12479018, then run:
 
 ```sh
 cmake -S . -B build -G Ninja \
@@ -57,77 +100,33 @@ cmake -S . -B build -G Ninja \
 cmake --build build
 ```
 
-## Install
-
-Replace `com.example.game` with the game's package ID. Run this from the folder containing the `.so`:
-
-```sh
-PACKAGE=com.example.game
-adb shell mkdir -p "/sdcard/ModData/$PACKAGE/Modloader/early_mods"
-adb push libuniversal_lib.so "/sdcard/ModData/$PACKAGE/Modloader/early_mods/"
-```
-
-Then force-stop and restart the game. These commands use Mac/Linux shell syntax. On Windows, replace `$PACKAGE` with the package ID by hand.
-
-To uninstall:
+For the launcher, also install Java 17, Gradle 8.9, Android SDK platform 35 and
+build-tools 35.0.0. Copy the native output into its generated asset directory
+before building:
 
 ```sh
-adb shell rm "/sdcard/ModData/$PACKAGE/Modloader/early_mods/libuniversal_lib.so"
+mkdir -p launcher/app/build/generated/overlay
+cp build/libuniversal_lib.so launcher/app/build/generated/overlay/
+gradle -p launcher --no-daemon assembleDebug
 ```
 
-## Controls
+The APK is `launcher/app/build/outputs/apk/debug/app-debug.apk`. The separate
+native workflow and legacy Scotland2 entry points remain available for users
+who already use the mod loader; they are not required by the launcher.
 
-Hold **left grip + left trigger** to show or hide the status window. The small counter stays visible. The toggle only works if the game itself uses those inputs.
+## Repository layout
 
-## Configuration
-
-The mod creates `universal-lib.ini` in `/sdcard/Android/data/<package>/files/`. See [`config.ini.example`](config.ini.example).
-
-| Setting | Meaning |
+| Path | Contents |
 | --- | --- |
-| `x`, `y` | Status window position (0 to 1) |
-| `width_m` | Status window width in metres |
-| `update_ms` | Minimum time between redraws |
-| `visible` | `1` shows the window at startup, `0` hides it |
-| `renderer` | `auto`, `surface`, or `gles`; `vulkan` is not implemented yet |
-| `backend` | `auto` or `openxr`; `vrapi` is not implemented yet |
+| `launcher/` | Android launcher, Frida loader script and loader tests |
+| `native/src/` | C++ OpenXR overlay and Scotland2 entry points |
+| `native/tests/` | Native configuration and frame-statistics tests |
+| `config.ini.example` | Example overlay settings |
+| `CMakeLists.txt` | Native Android build |
+| `.github/workflows/` | APK and standalone native-library builds |
 
-Restart the game after editing.
+## Headset testing still needed
 
-On this development branch, `auto` attempts a regular GLES swapchain in an
-OpenGL ES session and falls back to the Android surface renderer if swapchain
-setup fails. Vulkan sessions still use the existing surface renderer. The new
-GLES renderer needs headset testing, especially context restoration and image
-orientation.
-
-## Reading the numbers
-
-Text is green at 90% or more of the headset refresh rate, yellow at 75% or more, and red below that. If the refresh rate is unavailable, 90 Hz is assumed. The 1% low is an estimate from the last 120 frames.
-
-## Troubleshooting
-
-```sh
-adb pull "/sdcard/Android/data/$PACKAGE/files/universal-lib-status.txt"
-adb logcat -s UniversalLIB
-```
-
-| Problem | Likely cause |
-| --- | --- |
-| No status file | The mod didn't load, or the file couldn't be written |
-| No `libopenxr_loader.so` | The game uses VrApi or a built-in loader |
-| Game never called OpenXR | The game bypasses the hooks, or the mod loaded too late |
-| Surface creation failed | The runtime or game setup rejected the overlay |
-| Game crashes on launch | Remove the mod and save the logcat output |
-
-## Testing status
-
-A successful build doesn't prove the mod works in a game. Check these on a headset:
-
-- [ ] Mod loads and writes the status file
-- [ ] Counter and window are readable and placed well
-- [ ] OpenGL ES and Vulkan games
-- [ ] Toggle controls
-- [ ] Sleep, resume and session restart
-- [ ] Performance with the overlay on
-
-This project includes no anti-cheat bypasses or concealment features.
+Installation and root approval, Tiramisu injector availability, game startup,
+overlay loading, GLES/Vulkan display, controller toggle, sleep/resume, and
+performance all require testing on an actual headset.

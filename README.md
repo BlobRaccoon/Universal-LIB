@@ -11,10 +11,9 @@ inside its process, without QuestPatcher or modifying the game's files.
 
 ## Download and install
 
-1. Download `Universal-LIB-Launcher.apk` from a successful
-   [launcher workflow run](https://github.com/BlobRaccoon/Universal-LIB/actions/workflows/launcher.yml)
-   and extract the artifact ZIP. GitHub sign-in is required. The older 0.1.0
-   release does not include the bundled injector or Tools tab.
+1. Download `Universal-LIB-Launcher.apk` from the
+   [experimental launcher release](https://github.com/BlobRaccoon/Universal-LIB/releases/tag/launcher-v0.1.0).
+   The release tag is `launcher-v0.1.0`, but its APK has been updated to 0.2.0.
 2. Sideload the APK onto your Quest. It appears as **Universal LIB Launcher**
    in your installed apps.
 3. Open it, select a permitted game, and choose **Launch with FPS overlay**.

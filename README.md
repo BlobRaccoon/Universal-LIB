@@ -13,7 +13,7 @@ inside its process, without QuestPatcher or modifying the game's files.
 
 1. Download `Universal-LIB-Launcher.apk` from the
    [experimental launcher release](https://github.com/BlobRaccoon/Universal-LIB/releases/tag/launcher-v0.1.0).
-   The release tag is `launcher-v0.1.0`; its APK version is noted on the release.
+   The experimental APK remains version 0.1.0 during development.
 2. Sideload the APK onto your Quest. It appears as **Universal LIB Launcher**
    in your installed apps.
 3. Open it, select a permitted game, and choose **Launch with FPS overlay**.

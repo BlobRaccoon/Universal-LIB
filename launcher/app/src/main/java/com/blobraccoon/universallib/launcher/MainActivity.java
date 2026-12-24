@@ -37,9 +37,9 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends Activity {
-    private static final int BACKGROUND = Color.rgb(250, 250, 250);
-    private static final int TEXT = Color.rgb(32, 33, 36);
-    private static final int MUTED = Color.rgb(95, 99, 104);
+    private static final int BACKGROUND = Color.rgb(24, 24, 24);
+    private static final int TEXT = Color.rgb(238, 238, 238);
+    private static final int MUTED = Color.rgb(189, 189, 189);
     private static final String ROOT_CHECK = "if [ \"$(id -u)\" != 0 ]; then "
             + "echo 'ERROR: su did not provide root. Check root access for Universal LIB Launcher.'; "
             + "exit 13; fi\n";
@@ -153,7 +153,7 @@ public final class MainActivity extends Activity {
         addSpaced(homePanel, statusHeading, 22);
         status = text("", 14, MUTED);
         status.setPadding(dp(16), dp(16), dp(16), dp(16));
-        status.setBackgroundColor(Color.rgb(238, 240, 243));
+        status.setBackgroundColor(Color.rgb(48, 48, 48));
         status.setText(games.isEmpty() ? "No launchable games or apps found." : "Choose a game.");
         status.setTextIsSelectable(true);
         addSpaced(homePanel, status, 8);

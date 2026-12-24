@@ -16,9 +16,14 @@ inside its process, without QuestPatcher or modifying the game's files.
    The experimental APK remains version 0.1.0 during development.
 2. Sideload the APK onto your Quest. It appears as **Universal LIB Launcher**
    in your installed apps.
-3. Open it, select a permitted game, and choose **Launch with FPS overlay**.
-   Confirm the warning and approve the root request if you trust the app.
-4. If the game does not start or remains suspended, return to the launcher and
+3. On Android 11 or later, enable **Wireless debugging** in Developer options.
+   In the launcher, open settings and choose **Pair device with pairing code**.
+   Enter the pairing dialog's port and six-digit code in the launcher and tap
+   **Pair with code**. Then enter the *different* connection port from the main
+   Wireless debugging screen and tap **Connect**.
+4. Choose **Check root access**. If root is confirmed, select a permitted game
+   and choose **Launch with FPS overlay**.
+5. If the game does not start or remains suspended, return to the launcher and
    choose **Stop launched game**. Launcher status can be copied from the app.
 
 The APK is a debug-signed prototype, not a production release. A future APK
@@ -26,7 +31,8 @@ signed with a different key may require uninstalling this one before installing.
 
 ## Requirements and compatibility
 
-- An arm64 Quest headset with root and an Android `su` command.
+- An arm64 Quest headset running Android 11 or later, with wireless debugging
+  enabled and root available to its ADB shell (either already root or via `su`).
 - A game that permits mods and uses `libopenxr_loader.so`. Games using VrApi or
   an incompatible OpenXR loader are not supported.
 - For the surface renderer, the runtime must support
@@ -75,15 +81,19 @@ See [`config.ini.example`](config.ini.example).
 
 ## Troubleshooting
 
+The pairing port and connection port are different and can change. If a saved
+connection fails after a restart, enter the current connection port and tap
+**Connect**; if authorization was revoked, pair again. The launcher connects
+only to the headset's loopback address, stores its ADB identity in private app
+storage and does not save the pairing code. Turn off wireless debugging when
+not in use. The ADB library's authors note it has not received a security audit.
+
 The launcher's status distinguishes a reported library load from a confirmed
-working overlay. Use **Check root access** to diagnose the `su` command.
-If it cannot be found even after granting access, root may be active only for
-another process, or `su` may not be exposed in this app's environment. Check
-Tiramisu's root status and SukiSU Nova's `su` compatibility setting. The launcher starts an interactive `su` shell, similar to
-[libsu](https://github.com/topjohnwu/libsu), and also tries Android's shell if
-direct launch is unavailable. Neither route bypasses the root manager.
-Tiramisu itself may use an authorized ADB shell to invoke `su`; success there
-does not establish that the launcher app has the same access. If the injector
+working overlay. Use **Check root access** to check the ADB shell. An app's
+SukiSU grant does not guarantee that the ADB shell has root, and a successful
+connection alone does not grant root. The launcher checks its effective UID
+and invokes `su` only if necessary; it does not bypass root permissions.
+If the injector
 fails, its error appears in launcher status; a
 bundled binary does not guarantee that the operating system permits it to
 execute. If the game crashes, stop using the overlay for that game; the
@@ -129,6 +139,13 @@ The injector is distributed by [Frida](https://frida.re/) under the
 The APK includes that notice and the LGPL 2.0 text; its corresponding Frida
 source is available at [frida-core 17.32.1](https://github.com/frida/frida-core/tree/17.32.1).
 
+Wireless ADB uses vendored [LibADB Android 3.1.1](https://github.com/MuntashirAkon/libadb-android/tree/3.1.1)
+and [spake2-java 3.0.0](https://github.com/MuntashirAkon/spake2-java/tree/3.0.0).
+Their source and license notices are under `launcher/vendor`; notices are also
+included in the APK. LibADB's TLS context is created per connection so that
+reconnecting does not reuse a destroyed key. Conscrypt and Bouncy Castle are
+obtained from Maven Central.
+
 ## Repository layout
 
 | Path | Contents |
@@ -142,6 +159,6 @@ source is available at [frida-core 17.32.1](https://github.com/frida/frida-core/
 
 ## Headset testing still needed
 
-Installation and root approval, bundled injector execution and game startup,
+Wireless pairing and reconnection, ADB shell root, installation, bundled injector execution and game startup,
 tool detection, overlay loading, GLES/Vulkan display, controller toggle,
 sleep/resume, and performance all require testing on an actual headset.

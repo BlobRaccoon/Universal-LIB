@@ -20,7 +20,7 @@ android {
         applicationId 'com.blobraccoon.universallib.launcher'
         minSdk 26
         targetSdk 35
-        versionCode 7
+        versionCode 8
         versionName '0.1.0'
         ndk {
             abiFilters 'arm64-v8a'
@@ -30,6 +30,14 @@ android {
     sourceSets {
         main {
             assets.srcDir "$buildDir/generated/overlay"
+            java.srcDirs += ['../vendor/libadb/src/main/java', '../vendor/spake2/src/main/java']
         }
     }
+}
+
+dependencies {
+    implementation 'androidx.annotation:annotation:1.9.1'
+    implementation 'org.conscrypt:conscrypt-android:2.5.3'
+    implementation 'org.bouncycastle:bcprov-jdk15to18:1.87'
+    implementation 'org.bouncycastle:bcpkix-jdk15to18:1.87'
 }

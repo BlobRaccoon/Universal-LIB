@@ -11,23 +11,24 @@ import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Bundle;
+import android.provider.Settings;
+import android.text.InputType;
+import android.text.method.PasswordTransformationMethod;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -41,7 +42,7 @@ public final class MainActivity extends Activity {
     private static final int TEXT = Color.rgb(238, 238, 238);
     private static final int MUTED = Color.rgb(189, 189, 189);
     private static final String ROOT_CHECK = "if [ \"$(id -u)\" != 0 ]; then "
-            + "echo 'ERROR: su did not provide root. Check root access for Universal LIB Launcher.'; "
+            + "echo 'ERROR: ADB shell did not obtain root. Check SukiSU root access for the shell.'; "
             + "exit 13; fi\n";
     private final AtomicBoolean busy = new AtomicBoolean(false);
     private final List<Game> games = new ArrayList<>();
@@ -54,6 +55,13 @@ public final class MainActivity extends Activity {
     private LinearLayout toolsPanel;
     private Button homeTab;
     private Button toolsTab;
+    private LinearLayout tabs;
+    private LinearLayout pairingPanel;
+    private EditText pairingPort;
+    private EditText pairingCode;
+    private EditText connectionPort;
+    private TextView pairingStatus;
+    private WirelessAdb adb;
 
     private static final class Game {
         final String label;
@@ -84,7 +92,7 @@ public final class MainActivity extends Activity {
         subtitle.setPadding(0, dp(4), 0, dp(12));
         layout.addView(subtitle);
 
-        LinearLayout tabs = new LinearLayout(this);
+        tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         homeTab = button("Launcher");
         toolsTab = button("Tools");
@@ -108,6 +116,38 @@ public final class MainActivity extends Activity {
         layout.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
+        pairingPanel = panel();
+        content.addView(pairingPanel);
+        TextView pairingTitle = text("Connect this headset", 22, TEXT);
+        pairingTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        pairingPanel.addView(pairingTitle);
+        TextView pairingHelp = text("In Android Developer options, turn on Wireless debugging. "
+                + "Choose Pair device with pairing code. Enter its pairing port and code below. "
+                + "After pairing, enter the separate port shown on the Wireless debugging screen. "
+                + "Both connections stay on this headset.", 14, MUTED);
+        addSpaced(pairingPanel, pairingHelp, 12);
+        Button settings = button("Open Android developer settings");
+        settings.setOnClickListener(v -> openDeveloperSettings());
+        addSpaced(pairingPanel, settings, 12);
+        pairingPort = numberField("Pairing port");
+        addSpaced(pairingPanel, pairingPort, 8);
+        pairingCode = numberField("Six-digit pairing code");
+        pairingCode.setTransformationMethod(PasswordTransformationMethod.getInstance());
+        pairingCode.setSaveEnabled(false);
+        addSpaced(pairingPanel, pairingCode, 8);
+        connectionPort = numberField("Wireless debugging connection port");
+        addSpaced(pairingPanel, connectionPort, 8);
+        int savedPort = getPreferences(MODE_PRIVATE).getInt("adb_connection_port", 0);
+        if (savedPort != 0) connectionPort.setText(Integer.toString(savedPort));
+        Button pair = button("Pair with code");
+        pair.setOnClickListener(v -> connectAdb(true));
+        addSpaced(pairingPanel, pair, 12);
+        Button reconnect = button("Connect");
+        reconnect.setOnClickListener(v -> connectAdb(false));
+        addSpaced(pairingPanel, reconnect, 8);
+        pairingStatus = text("Enter the ports shown in Android settings.", 14, MUTED);
+        addSpaced(pairingPanel, pairingStatus, 12);
+
         homePanel = panel();
         content.addView(homePanel);
         TextView section = text("Game overlay", 22, TEXT);
@@ -123,6 +163,15 @@ public final class MainActivity extends Activity {
         Button checkRoot = button("Check root access");
         checkRoot.setOnClickListener(v -> checkRoot(checkRoot));
         addSpaced(homePanel, checkRoot, 8);
+        Button adbSettings = button("Wireless debugging connection");
+        adbSettings.setOnClickListener(v -> {
+            if (busy.get()) {
+                status.setText("Wait for the current operation to finish before reconnecting.");
+                return;
+            }
+            showPairing("Update the connection port or pair again.");
+        });
+        addSpaced(homePanel, adbSettings, 8);
 
         TextView chooseLabel = text("Select a game", 14, MUTED);
         addSpaced(homePanel, chooseLabel, 20);
@@ -165,8 +214,10 @@ public final class MainActivity extends Activity {
             refreshTools();
             showTools(true);
         });
-        showTools(false);
+        showPairing("Checking the saved wireless debugging connection...");
         setContentView(layout);
+        if (savedPort != 0) connectAdb(false);
+        else pairingStatus.setText("Open settings and enter the pairing details.");
     }
 
     @Override public void onResume() {
@@ -201,6 +252,93 @@ public final class MainActivity extends Activity {
         button.setPadding(dp(18), dp(12), dp(18), dp(12));
         button.setMinHeight(dp(56));
         return button;
+    }
+
+    private EditText numberField(String hint) {
+        EditText field = new EditText(this);
+        field.setHint(hint);
+        field.setSingleLine(true);
+        field.setInputType(InputType.TYPE_CLASS_NUMBER);
+        return field;
+    }
+
+    private void showPairing(String message) {
+        tabs.setVisibility(View.GONE);
+        homePanel.setVisibility(View.GONE);
+        toolsPanel.setVisibility(View.GONE);
+        pairingPanel.setVisibility(View.VISIBLE);
+        pairingStatus.setText(message);
+    }
+
+    private void openDeveloperSettings() {
+        for (String action : new String[]{Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
+                Settings.ACTION_SETTINGS}) {
+            try {
+                startActivity(new Intent(action));
+                return;
+            } catch (ActivityNotFoundException | SecurityException ignored) {
+                // Try the general Settings screen next.
+            }
+        }
+        pairingStatus.setText("Could not open Settings. Open Developer options manually.");
+    }
+
+    private void connectAdb(boolean pairFirst) {
+        if (busy.get()) return;
+        final int port;
+        final int pairPort;
+        final String code;
+        try {
+            port = pairFirst ? 0 : AdbCommands.port(connectionPort.getText().toString());
+            pairPort = pairFirst ? AdbCommands.port(pairingPort.getText().toString()) : 0;
+            code = pairFirst ? pairingCode.getText().toString().trim() : "";
+            if (pairFirst && !AdbCommands.pairingCode(code))
+                throw new IOException("Enter the six-digit pairing code.");
+        } catch (IOException error) {
+            pairingStatus.setText(error.getMessage());
+            return;
+        }
+        if (!busy.compareAndSet(false, true)) return;
+        pairingCode.setText("");
+        pairingStatus.setText(pairFirst ? "Pairing..." : "Connecting...");
+        new Thread(() -> {
+            try {
+                if (!pairFirst && adb != null) {
+                    adb.disconnect();
+                    adb = null;
+                }
+                if (adb == null) adb = new WirelessAdb(getApplicationContext());
+                if (pairFirst) {
+                    adb.pairLocal(pairPort, code);
+                    runOnUiThread(() -> pairingStatus.setText("Paired. Enter the connection port "
+                            + "from the main Wireless debugging screen and tap Connect."));
+                    return;
+                }
+                adb.connectLocal(port);
+                getPreferences(MODE_PRIVATE).edit().putInt("adb_connection_port", port).apply();
+                runOnUiThread(() -> {
+                    pairingPanel.setVisibility(View.GONE);
+                    tabs.setVisibility(View.VISIBLE);
+                    showTools(false);
+                    status.setText("Wireless ADB connected. Check root access.");
+                });
+            } catch (Exception error) {
+                if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+                if (!pairFirst && adb != null) {
+                    try {
+                        adb.disconnect();
+                    } catch (IOException closeError) {
+                        android.util.Log.w("UniversalLIB", "Failed to close ADB connection", closeError);
+                    }
+                    adb = null;
+                }
+                runOnUiThread(() -> pairingStatus.setText((pairFirst ? "Pairing" : "Connection") + " failed ("
+                        + error.getClass().getSimpleName() + "). Check wireless debugging, "
+                        + "both ports and the pairing code, then retry."));
+            } finally {
+                busy.set(false);
+            }
+        }, "adb-connect").start();
     }
 
     private LinearLayout panel() {
@@ -324,7 +462,7 @@ public final class MainActivity extends Activity {
                 .setTitle("Launch " + game.label + "?")
                 .setMessage("This loads experimental code into the selected game. "
                         + "It may crash. Only continue if the game permits modding. "
-                        + "Approve the root prompt if you trust this app.")
+                        + "The ADB shell must have root access.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Launch", (dialog, which) -> launch(game))
                 .show();
@@ -334,16 +472,13 @@ public final class MainActivity extends Activity {
         if (!busy.compareAndSet(false, true)) return;
         checkButton.setEnabled(false);
         launchButton.setEnabled(false);
-        status.setText("Checking root access. Approve the request if prompted.");
+        status.setText("Checking root access through wireless ADB.");
         new Thread(() -> {
             try {
-                Process process = RootShell.start(ROOT_CHECK + "echo 'Root access confirmed.'");
-                String output = readOutput(process);
-                int exit = process.waitFor();
-                runOnUiThread(() -> status.setText(exit == 0 ? output
-                        : "Root check failed (exit " + exit + "). A SukiSU Nova grant does not "
-                        + "guarantee su is exposed to this app. Check Tiramisu root status and "
-                        + "SukiSU's su compatibility setting.\n" + output));
+                WirelessAdb.Result result = adb.executeRoot(ROOT_CHECK + "echo 'Root access confirmed.'");
+                runOnUiThread(() -> status.setText(result.exitCode == 0 ? result.output
+                        : "Root check through ADB failed (exit " + result.exitCode
+                        + "). Check root access for the ADB shell.\n" + result.output));
             } catch (IOException | InterruptedException error) {
                 if (error instanceof InterruptedException) Thread.currentThread().interrupt();
                 runOnUiThread(() -> status.setText("Root check failed: " + error.getMessage()));
@@ -361,7 +496,7 @@ public final class MainActivity extends Activity {
         if (!busy.compareAndSet(false, true)) return;
         launchButton.setEnabled(false);
         stopButton.setEnabled(false);
-        status.setText("Preparing prototype. Approve the root request if prompted.\n");
+        status.setText("Preparing prototype through wireless ADB.\n");
         new Thread(() -> {
             try {
                 File library = copyAsset("libuniversal_lib.so");
@@ -381,9 +516,13 @@ public final class MainActivity extends Activity {
                         + "echo 'Universal LIB: starting injector'\n"
                         + "\"$dir/frida-inject\" -f " + quote(game.packageName)
                         + " -s \"$dir/load_overlay.js\" -P \"$params\" -e\n";
-                Process process = RootShell.start(command);
-                String message = readOutput(process);
-                int exit = process.waitFor();
+                runOnUiThread(() -> {
+                    launchedPackage = game.packageName;
+                    stopButton.setEnabled(true);
+                });
+                WirelessAdb.Result result = adb.executeRoot(command);
+                String message = result.output;
+                int exit = result.exitCode;
                 boolean loaded = exit == 0 && message.contains("Universal LIB loaded:");
                 boolean attempted = message.contains("Universal LIB: starting injector");
                 runOnUiThread(() -> {
@@ -396,7 +535,8 @@ public final class MainActivity extends Activity {
                 });
             } catch (IOException | InterruptedException error) {
                 if (error instanceof InterruptedException) Thread.currentThread().interrupt();
-                runOnUiThread(() -> status.setText("ERROR: " + error.getMessage()));
+                runOnUiThread(() -> status.setText("ERROR: " + error.getMessage()
+                        + "\nThe game might still be running; reconnect and use Stop if needed."));
             } finally {
                 busy.set(false);
                 runOnUiThread(() -> launchButton.setEnabled(!games.isEmpty()));
@@ -410,9 +550,9 @@ public final class MainActivity extends Activity {
         stopButton.setEnabled(false);
         new Thread(() -> {
             try {
-                Process process = RootShell.start(ROOT_CHECK + "am force-stop " + quote(target));
-                String output = readOutput(process);
-                int exit = process.waitFor();
+                WirelessAdb.Result result = adb.executeRoot(ROOT_CHECK + "am force-stop " + quote(target));
+                String output = result.output;
+                int exit = result.exitCode;
                 runOnUiThread(() -> {
                     status.setText(exit == 0 ? "Stopped " + target : "ERROR stopping game: " + output);
                     if (exit == 0) launchedPackage = null;
@@ -439,18 +579,6 @@ public final class MainActivity extends Activity {
             while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
         }
         return destination;
-    }
-
-    private static String readOutput(Process process) throws IOException {
-        StringBuilder output = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                process.getInputStream(), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (output.length() < 16000) output.append(line).append('\n');
-            }
-        }
-        return output.toString();
     }
 
     private static String quote(String text) {

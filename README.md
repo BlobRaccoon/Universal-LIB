@@ -22,7 +22,6 @@ inside its process, without QuestPatcher or modifying the game's files.
 
 The APK is a debug-signed prototype, not a production release. A future APK
 signed with a different key may require uninstalling this one before installing.
-Older releases contain standalone Scotland2 libraries rather than the launcher.
 
 ## Requirements and compatibility
 

@@ -1,0 +1,50 @@
+name: Build Quest launcher prototype
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - copilot/quest-fps-launcher
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test loader error reporting
+        run: node launcher/tests/load_overlay.test.js
+      - name: Install Android NDK
+        run: |
+          sdk_root="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          sdkmanager="$(find "$sdk_root/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          test -n "$sdkmanager"
+          set +o pipefail
+          yes | "$sdkmanager" --licenses
+          set -o pipefail
+          "$sdkmanager" --install "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_NDK_HOME=$sdk_root/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Build experimental native overlay
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=26 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2
+          mkdir -p launcher/app/build/generated/overlay
+          cp build/libuniversal_lib.so launcher/app/build/generated/overlay/libuniversal_lib.so
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build debug APK
+        run: gradle -p launcher --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Universal-LIB-launcher-prototype
+          path: launcher/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

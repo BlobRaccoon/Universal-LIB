@@ -23,6 +23,25 @@ An FPS overlay for Quest games that use OpenXR, built as an arm64-v8a Scotland2 
 
 VrApi games are not supported.
 
+## Experimental rooted launcher
+
+The separate launcher prototype attempts to start a selected app with the overlay,
+without patching the game. It requires root, a version of Tiramisu that stages
+`/data/local/tmp/.tiramisu/frida-inject`, and a game that permits modding. Some
+Tiramisu versions stage the injector when their scripts feature is started.
+If the injector is unavailable, the launcher reports an error.
+
+The launcher and injector have not been tested on a headset. Android access
+controls, the injector version, or loading too late can prevent the overlay
+from working. The bundled overlay has previously crashed Lethal Ape Redux and
+other games; using this launcher does not fix those crashes. The launcher can
+force-stop the selected game after an injection attempt. It does not modify
+game files or bypass anti-cheat.
+
+The `Build Quest launcher prototype` Actions workflow produces the experimental
+`Universal-LIB-launcher-prototype` APK artifact. Download and install it only
+if you accept these limitations. Approve root access only if you trust the app.
+
 ## Download or build
 
 Open the **Actions** tab, select a successful **Build Quest mod** run, and download the `Universal-LIB-arm64-v8a` artifact. Unzip it to get `libuniversal_lib.so`.

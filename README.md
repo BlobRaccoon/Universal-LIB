@@ -12,8 +12,7 @@ its process, without QuestPatcher or modifying the game's files.
 ## Download and install
 
 1. Download `Universal-LIB-Launcher.apk` from the
-   [experimental launcher release](https://github.com/BlobRaccoon/Universal-LIB/releases/tag/launcher-v0.1.0).
-   The experimental APK remains version 0.1.0 during development.
+   [latest experimental launcher release](https://github.com/BlobRaccoon/Universal-LIB/releases).
 2. Sideload the APK onto your Quest. It appears as **Universal LIB Launcher**
    in your installed apps.
 3. On Android 11 or later, open Android settings from the launcher. If an app
@@ -26,8 +25,9 @@ its process, without QuestPatcher or modifying the game's files.
 5. If the game does not start or remains suspended, return to the launcher and
    choose **Stop launched game**. Launcher status can be copied from the app.
 
-The APK is a debug-signed prototype, not a production release. A future APK
-signed with a different key may require uninstalling this one before installing.
+The APK is a debug-signed prototype, not a production-signed release. A future
+APK signed with a different key may require uninstalling this one before
+installing.
 
 ## Requirements and compatibility
 

@@ -11,8 +11,10 @@ inside its process, without QuestPatcher or modifying the game's files.
 
 ## Download and install
 
-1. Download `Universal-LIB-Launcher.apk` from the
-   [experimental launcher release](https://github.com/BlobRaccoon/Universal-LIB/releases/tag/launcher-v0.1.0).
+1. Download `Universal-LIB-Launcher.apk` from a successful
+   [launcher workflow run](https://github.com/BlobRaccoon/Universal-LIB/actions/workflows/launcher.yml)
+   and extract the artifact ZIP. GitHub sign-in is required. The older 0.1.0
+   release does not include the bundled injector or Tools tab.
 2. Sideload the APK onto your Quest. It appears as **Universal LIB Launcher**
    in your installed apps.
 3. Open it, select a permitted game, and choose **Launch with FPS overlay**.
@@ -26,19 +28,22 @@ signed with a different key may require uninstalling this one before installing.
 ## Requirements and compatibility
 
 - An arm64 Quest headset with root and an Android `su` command.
-- A Tiramisu installation that provides an executable
-  `/data/local/tmp/.tiramisu/frida-inject`. Availability varies by version;
-  some versions stage it when their scripts feature starts. If it is missing,
-  the launcher reports an error.
 - A game that permits mods and uses `libopenxr_loader.so`. Games using VrApi or
   an incompatible OpenXR loader are not supported.
 - For the surface renderer, the runtime must support
   `XR_KHR_android_surface_swapchain`.
 
-The launcher uses the existing Tiramisu injector; it does not include Frida.
-Android access controls, incompatible injector versions, or injection timing
-may prevent the library from loading. No anti-cheat bypass or concealment is
-provided. Do not use the launcher where modding is prohibited.
+The launcher bundles Frida's arm64 `frida-inject` 17.32.1 and does not require
+Tiramisu's staged injector. Android access controls, runtime compatibility, or
+injection timing may still prevent it from running or loading the library.
+No anti-cheat bypass or concealment is provided. Do not use the launcher where
+modding is prohibited.
+
+The **Tools** tab opens installed Tiramisu, SukiSU Nova, KernelSU and
+QuestPatcher-named Android apps when they can be found; unavailable apps are
+dimmed. The official QuestPatcher is a desktop program, so it cannot be opened
+directly on the headset. App visibility and custom package names can affect
+detection.
 
 ## Overlay
 
@@ -74,9 +79,10 @@ See [`config.ini.example`](config.ini.example).
 ## Troubleshooting
 
 The launcher's status distinguishes a reported library load from a confirmed
-working overlay. If the injector is missing, check your Tiramisu version and
-its scripts feature. If root is denied, approve access only if you trust the
-launcher. If the game crashes, stop using the overlay for that game; the
+working overlay. If root is denied, approve access only if you trust the
+launcher. If the injector fails, its error appears in launcher status; a
+bundled binary does not guarantee that the operating system permits it to
+execute. If the game crashes, stop using the overlay for that game; the
 existing crash is not yet diagnosed.
 
 When available, the overlay writes `universal-lib-status.txt` in the same game
@@ -100,18 +106,24 @@ cmake --build build
 ```
 
 For the launcher, also install Java 17, Gradle 8.9, Android SDK platform 35 and
-build-tools 35.0.0. Copy the native output into its generated asset directory
-before building:
+build-tools 35.0.0, curl, xz and sha256sum. Fetch the pinned injector and
+licence texts and copy the native output into the generated asset directory:
 
 ```sh
 mkdir -p launcher/app/build/generated/overlay
 cp build/libuniversal_lib.so launcher/app/build/generated/overlay/
+bash launcher/prepare-frida.sh
 gradle -p launcher --no-daemon assembleDebug
 ```
 
 The APK is `launcher/app/build/outputs/apk/debug/app-debug.apk`. The separate
 native workflow and legacy Scotland2 entry points remain available for users
 who already use the mod loader; they are not required by the launcher.
+
+The injector is distributed by [Frida](https://frida.re/) under the
+[wxWindows Library Licence](https://github.com/frida/frida-core/blob/17.32.1/COPYING).
+The APK includes that notice and the LGPL 2.0 text; its corresponding Frida
+source is available at [frida-core 17.32.1](https://github.com/frida/frida-core/tree/17.32.1).
 
 ## Repository layout
 
@@ -126,6 +138,6 @@ who already use the mod loader; they are not required by the launcher.
 
 ## Headset testing still needed
 
-Installation and root approval, Tiramisu injector availability, game startup,
-overlay loading, GLES/Vulkan display, controller toggle, sleep/resume, and
-performance all require testing on an actual headset.
+Installation and root approval, bundled injector execution and game startup,
+tool detection, overlay loading, GLES/Vulkan display, controller toggle,
+sleep/resume, and performance all require testing on an actual headset.

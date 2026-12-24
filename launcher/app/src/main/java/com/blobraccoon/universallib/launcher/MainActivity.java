@@ -2,12 +2,18 @@ package com.blobraccoon.universallib.launcher;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -32,7 +38,11 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends Activity {
-    private static final String INJECTOR = "/data/local/tmp/.tiramisu/frida-inject";
+    private static final int BACKGROUND = Color.rgb(20, 16, 12);
+    private static final int CARD = Color.rgb(37, 29, 20);
+    private static final int ACCENT = Color.rgb(236, 194, 145);
+    private static final int TEXT = Color.rgb(247, 239, 228);
+    private static final int MUTED = Color.rgb(214, 204, 190);
     private final AtomicBoolean busy = new AtomicBoolean(false);
     private final List<Game> games = new ArrayList<>();
     private TextView status;
@@ -40,6 +50,10 @@ public final class MainActivity extends Activity {
     private Button launchButton;
     private Button stopButton;
     private String launchedPackage;
+    private LinearLayout homePanel;
+    private LinearLayout toolsPanel;
+    private Button homeTab;
+    private Button toolsTab;
 
     private static final class Game {
         final String label;
@@ -59,52 +73,188 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        int padding = (int) (16 * getResources().getDisplayMetrics().density);
-        layout.setPadding(padding, padding, padding, padding);
+        layout.setBackgroundColor(BACKGROUND);
+        layout.setPadding(dp(20), dp(16), dp(20), dp(16));
 
-        TextView title = new TextView(this);
-        title.setText("Universal LIB Launcher — prototype");
-        title.setTextSize(22);
+        TextView title = text("UNIVERSAL LIB", 24, ACCENT);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         layout.addView(title);
 
-        TextView warning = new TextView(this);
-        warning.setText("Use only with games that allow mods. The experimental overlay has "
-                + "previously crashed Lethal Ape Redux. No game files are modified. "
-                + "Tiramisu root and its staged Frida injector are required.");
-        layout.addView(warning);
+        TextView subtitle = text("QUEST LAUNCHER  /  EXPERIMENTAL", 12, MUTED);
+        layout.addView(subtitle);
+
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        homeTab = button("Launcher", false);
+        toolsTab = button("Tools", false);
+        tabs.addView(homeTab, new LinearLayout.LayoutParams(0, dp(52), 1));
+        tabs.addView(toolsTab, new LinearLayout.LayoutParams(0, dp(52), 1));
+        layout.addView(tabs);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(content);
+        layout.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        homePanel = panel();
+        content.addView(homePanel);
+        homePanel.addView(text("Game overlay", 20, TEXT));
+        TextView warning = text("Experimental: the overlay has crashed games before. "
+                + "Use only with games that allow mods. Root is required.", 14, MUTED);
+        warning.setPadding(0, dp(8), 0, dp(12));
+        homePanel.addView(warning);
 
         selector = new Spinner(this);
-        layout.addView(selector);
+        homePanel.addView(selector);
         populateGames();
 
-        launchButton = new Button(this);
-        launchButton.setText("Launch with FPS overlay");
+        launchButton = button("Launch with FPS overlay", true);
         launchButton.setEnabled(!games.isEmpty());
         launchButton.setOnClickListener(v -> confirmLaunch());
-        layout.addView(launchButton);
+        homePanel.addView(launchButton);
 
-        stopButton = new Button(this);
-        stopButton.setText("Stop launched game");
+        stopButton = button("Stop launched game", false);
         stopButton.setEnabled(false);
         stopButton.setOnClickListener(v -> stopGame());
-        layout.addView(stopButton);
+        homePanel.addView(stopButton);
 
-        Button copyButton = new Button(this);
-        copyButton.setText("Copy launcher status");
+        Button copyButton = button("Copy launcher status", false);
         copyButton.setOnClickListener(v -> {
             ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             clipboard.setPrimaryClip(ClipData.newPlainText("Universal LIB status", status.getText()));
         });
-        layout.addView(copyButton);
+        homePanel.addView(copyButton);
 
-        status = new TextView(this);
+        status = text("", 14, MUTED);
+        status.setPadding(dp(12), dp(12), dp(12), dp(12));
+        status.setBackground(rounded(BACKGROUND));
         status.setText(games.isEmpty() ? "No launchable games or apps found." : "Choose a game.");
         status.setTextIsSelectable(true);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(status);
-        layout.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        homePanel.addView(status);
+
+        toolsPanel = panel();
+        content.addView(toolsPanel);
+        homeTab.setOnClickListener(v -> showTools(false));
+        toolsTab.setOnClickListener(v -> {
+            refreshTools();
+            showTools(true);
+        });
+        showTools(false);
         setContentView(layout);
+    }
+
+    @Override public void onResume() {
+        super.onResume();
+        if (toolsPanel != null) refreshTools();
+    }
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private GradientDrawable rounded(int color) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(14));
+        return shape;
+    }
+
+    private TextView text(String value, int size, int color) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        return view;
+    }
+
+    private Button button(String label, boolean primary) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextColor(primary ? BACKGROUND : TEXT);
+        button.setBackground(rounded(primary ? ACCENT : CARD));
+        button.setMinHeight(dp(48));
+        return button;
+    }
+
+    private LinearLayout panel() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(16), dp(16), dp(16), dp(16));
+        panel.setBackground(rounded(CARD));
+        return panel;
+    }
+
+    private void showTools(boolean tools) {
+        homePanel.setVisibility(tools ? View.GONE : View.VISIBLE);
+        toolsPanel.setVisibility(tools ? View.VISIBLE : View.GONE);
+        homeTab.setTextColor(tools ? MUTED : ACCENT);
+        toolsTab.setTextColor(tools ? ACCENT : MUTED);
+    }
+
+    private void refreshTools() {
+        toolsPanel.removeAllViews();
+        toolsPanel.addView(text("Tools", 20, TEXT));
+        TextView description = text("Open an installed companion app. Unavailable apps are dimmed.",
+                14, MUTED);
+        description.setPadding(0, dp(8), 0, dp(12));
+        toolsPanel.addView(description);
+        addTool("Tiramisu", new String[]{"tir.am.isu"}, new String[]{"tiramisu"});
+        addTool("SukiSU Nova", new String[]{"com.sukisu.nova", "com.sukisu.nova.pr"},
+                new String[]{"sukisu", "sukisu nova"});
+        addTool("KernelSU", new String[]{"me.weishu.kernelsu"}, new String[]{"kernelsu"});
+        addTool("QuestPatcher", new String[]{}, new String[]{"questpatcher", "quest patcher"});
+        TextView note = text("Official QuestPatcher runs on a computer, not on Quest.", 13, MUTED);
+        note.setPadding(0, dp(12), 0, 0);
+        toolsPanel.addView(note);
+    }
+
+    private void addTool(String label, String[] packages, String[] labels) {
+        Intent intent = findTool(packages, labels);
+        Button tool = button(label + (intent == null ? "  ·  Not found" : "  ·  Open"), false);
+        tool.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        tool.setPadding(dp(16), 0, dp(16), 0);
+        tool.setEnabled(intent != null);
+        tool.setAlpha(intent == null ? 0.4f : 1f);
+        if (intent != null) {
+            tool.setOnClickListener(v -> {
+                try {
+                    startActivity(intent);
+                } catch (ActivityNotFoundException | SecurityException error) {
+                    status.setText("Could not open " + label + ": " + error.getMessage());
+                    showTools(false);
+                    refreshTools();
+                }
+            });
+        }
+        toolsPanel.addView(tool);
+    }
+
+    private Intent findTool(String[] packages, String[] labels) {
+        PackageManager manager = getPackageManager();
+        for (String packageName : packages) {
+            Intent launch = manager.getLaunchIntentForPackage(packageName);
+            if (launch != null) return launch;
+        }
+        for (String category : new String[]{Intent.CATEGORY_LAUNCHER, "com.oculus.intent.category.VR"}) {
+            Intent query = new Intent(Intent.ACTION_MAIN).addCategory(category);
+            for (ResolveInfo result : manager.queryIntentActivities(query, 0)) {
+                if (result.activityInfo == null || !result.activityInfo.exported) continue;
+                CharSequence appLabel = result.loadLabel(manager);
+                if (appLabel == null) continue;
+                for (String label : labels) {
+                    if (label.equalsIgnoreCase(appLabel.toString().trim())) {
+                        return new Intent(Intent.ACTION_MAIN).addCategory(category)
+                                .setClassName(result.activityInfo.packageName, result.activityInfo.name)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     private void populateGames() {
@@ -154,19 +304,20 @@ public final class MainActivity extends Activity {
             try {
                 File library = copyAsset("libuniversal_lib.so");
                 File script = copyAsset("load_overlay.js");
+                File injector = copyAsset("frida-inject");
                 String command =
                         "set -eu\n"
-                        + "if [ ! -x " + quote(INJECTOR) + " ]; then "
-                        + "echo 'ERROR: Tiramisu injector not found; start its scripts feature first'; exit 10; fi\n"
                         + "dir=$(mktemp -d /data/local/tmp/universal-lib-launcher.XXXXXXXX)\n"
-                        + "trap 'rm -f \"$dir/libuniversal_lib.so\" \"$dir/load_overlay.js\"; rmdir \"$dir\"' EXIT\n"
+                        + "trap 'rm -f \"$dir/libuniversal_lib.so\" \"$dir/load_overlay.js\" \"$dir/frida-inject\"; rmdir \"$dir\"' EXIT\n"
                         + "chmod 0755 \"$dir\"\n"
                         + "cp " + quote(library.getAbsolutePath()) + " \"$dir/libuniversal_lib.so\"\n"
                         + "cp " + quote(script.getAbsolutePath()) + " \"$dir/load_overlay.js\"\n"
+                        + "cp " + quote(injector.getAbsolutePath()) + " \"$dir/frida-inject\"\n"
                         + "chmod 0644 \"$dir/libuniversal_lib.so\" \"$dir/load_overlay.js\"\n"
+                        + "chmod 0755 \"$dir/frida-inject\"\n"
                         + "params=$(printf '{\"library\":\"%s/libuniversal_lib.so\"}' \"$dir\")\n"
                         + "echo 'Universal LIB: starting injector'\n"
-                        + quote(INJECTOR) + " -f " + quote(game.packageName)
+                        + "\"$dir/frida-inject\" -f " + quote(game.packageName)
                         + " -s \"$dir/load_overlay.js\" -P \"$params\" -e\n";
                 Process process = new ProcessBuilder("su", "-c", command).redirectErrorStream(true).start();
                 StringBuilder output = new StringBuilder();

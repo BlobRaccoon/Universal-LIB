@@ -78,11 +78,11 @@ if (NOT openxr_headers_POPULATED)
 endif()
 
 add_library(universal_lib SHARED
-    src/config.cpp
-    src/core.cpp
-    src/entry_sl2.cpp
-    src/overlay.cpp
-    src/render_gles.cpp
+    native/src/config.cpp
+    native/src/core.cpp
+    native/src/entry_sl2.cpp
+    native/src/overlay.cpp
+    native/src/render_gles.cpp
 )
 target_include_directories(universal_lib PRIVATE "${openxr_headers_SOURCE_DIR}/include")
 target_compile_definitions(universal_lib PRIVATE

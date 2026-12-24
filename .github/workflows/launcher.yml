@@ -20,6 +20,11 @@ jobs:
           java-version: '17'
       - name: Test loader error reporting
         run: node launcher/tests/load_overlay.test.js
+      - name: Test root command lookup
+        run: |
+          mkdir -p "$RUNNER_TEMP/root-test"
+          javac -d "$RUNNER_TEMP/root-test" launcher/app/src/main/java/com/blobraccoon/universallib/launcher/RootShell.java launcher/tests/RootShellTest.java
+          java -cp "$RUNNER_TEMP/root-test" com.blobraccoon.universallib.launcher.RootShellTest
       - name: Test native configuration and statistics
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror native/tests/stats_test.cpp -o "$RUNNER_TEMP/stats_test"

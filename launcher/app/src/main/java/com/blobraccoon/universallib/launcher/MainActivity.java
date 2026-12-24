@@ -40,13 +40,18 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends Activity {
-    private static final int BACKGROUND = Color.rgb(20, 16, 12);
-    private static final int CARD = Color.rgb(37, 29, 20);
-    private static final int CARD_HIGH = Color.rgb(53, 42, 30);
-    private static final int OUTLINE = Color.rgb(83, 66, 48);
-    private static final int ACCENT = Color.rgb(236, 194, 145);
-    private static final int TEXT = Color.rgb(247, 239, 228);
-    private static final int MUTED = Color.rgb(214, 204, 190);
+    private static final int BACKGROUND = Color.rgb(0, 0, 0);
+    private static final int CARD = Color.rgb(27, 31, 42);
+    private static final int CARD_HIGH = Color.rgb(27, 31, 42);
+    private static final int OUTLINE = Color.rgb(86, 97, 127);
+    private static final int ACCENT = Color.rgb(53, 196, 90);
+    private static final int ON_ACCENT = Color.rgb(16, 20, 31);
+    private static final int ROOT = Color.rgb(155, 123, 255);
+    private static final int TEXT = Color.WHITE;
+    private static final int MUTED = Color.rgb(202, 209, 224);
+    private static final String ROOT_CHECK = "if [ \"$(id -u)\" != 0 ]; then "
+            + "echo 'ERROR: su did not provide root. Check root access for Universal LIB Launcher.'; "
+            + "exit 13; fi\n";
     private final AtomicBoolean busy = new AtomicBoolean(false);
     private final List<Game> games = new ArrayList<>();
     private TextView status;
@@ -80,12 +85,16 @@ public final class MainActivity extends Activity {
         layout.setBackgroundColor(BACKGROUND);
         layout.setPadding(dp(24), dp(20), dp(24), dp(20));
 
-        TextView title = text("UNIVERSAL LIB", 26, ACCENT);
-        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        TextView title = text("UNIVERSAL LIB", 28, TEXT);
+        title.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
         layout.addView(title);
 
+        View titleRule = new View(this);
+        titleRule.setBackgroundColor(ACCENT);
+        layout.addView(titleRule, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(6)));
         TextView subtitle = text("QUEST LAUNCHER  /  EXPERIMENTAL", 12, MUTED);
-        subtitle.setPadding(0, dp(2), 0, dp(12));
+        subtitle.setPadding(0, dp(8), 0, dp(12));
         layout.addView(subtitle);
 
         LinearLayout tabs = new LinearLayout(this);
@@ -122,9 +131,16 @@ public final class MainActivity extends Activity {
         warning.setPadding(0, dp(8), 0, dp(20));
         homePanel.addView(warning);
 
+        TextView rootLabel = text("ROOT ACCESS  /  REQUIRED", 12, ROOT);
+        rootLabel.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        homePanel.addView(rootLabel);
+        Button checkRoot = button("Check root access", false);
+        checkRoot.setOnClickListener(v -> checkRoot(checkRoot));
+        addSpaced(homePanel, checkRoot, 8);
+
         TextView chooseLabel = text("SELECT A GAME", 12, ACCENT);
         chooseLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        homePanel.addView(chooseLabel);
+        addSpaced(homePanel, chooseLabel, 20);
         selector = new Spinner(this);
         selector.setBackground(rounded(BACKGROUND));
         selector.setPadding(dp(14), dp(4), dp(14), dp(4));
@@ -182,7 +198,8 @@ public final class MainActivity extends Activity {
     private GradientDrawable rounded(int color) {
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(color);
-        shape.setCornerRadius(dp(14));
+        shape.setCornerRadii(new float[]{dp(2), dp(2), dp(14), dp(14),
+                dp(2), dp(2), dp(2), dp(2)});
         return shape;
     }
 
@@ -206,8 +223,8 @@ public final class MainActivity extends Activity {
         button.setText(label);
         button.setAllCaps(false);
         button.setTextSize(15);
-        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        int normalColor = primary ? BACKGROUND : TEXT;
+        button.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        int normalColor = primary ? ON_ACCENT : TEXT;
         button.setTextColor(new ColorStateList(
                 new int[][]{new int[]{-android.R.attr.state_enabled}, new int[]{}},
                 new int[]{MUTED, normalColor}));
@@ -231,8 +248,8 @@ public final class MainActivity extends Activity {
     private void showTools(boolean tools) {
         homePanel.setVisibility(tools ? View.GONE : View.VISIBLE);
         toolsPanel.setVisibility(tools ? View.VISIBLE : View.GONE);
-        homeTab.setTextColor(tools ? MUTED : ACCENT);
-        toolsTab.setTextColor(tools ? ACCENT : MUTED);
+        homeTab.setTextColor(tools ? MUTED : TEXT);
+        toolsTab.setTextColor(tools ? TEXT : MUTED);
         homeTab.setAlpha(tools ? 0.7f : 1f);
         toolsTab.setAlpha(tools ? 1f : 0.7f);
     }
@@ -351,6 +368,32 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
+    private void checkRoot(Button checkButton) {
+        if (!busy.compareAndSet(false, true)) return;
+        checkButton.setEnabled(false);
+        launchButton.setEnabled(false);
+        status.setText("Checking root access. Approve the request if prompted.");
+        new Thread(() -> {
+            try {
+                Process process = RootShell.start(ROOT_CHECK + "echo 'Root access confirmed.'");
+                String output = readOutput(process);
+                int exit = process.waitFor();
+                runOnUiThread(() -> status.setText(exit == 0 ? output
+                        : "Root check failed (exit " + exit + "). Check that root is active and "
+                        + "Universal LIB Launcher is allowed in SukiSU Nova.\n" + output));
+            } catch (IOException | InterruptedException error) {
+                if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+                runOnUiThread(() -> status.setText("Root check failed: " + error.getMessage()));
+            } finally {
+                busy.set(false);
+                runOnUiThread(() -> {
+                    checkButton.setEnabled(true);
+                    launchButton.setEnabled(!games.isEmpty());
+                });
+            }
+        }, "root-check").start();
+    }
+
     private void launch(Game game) {
         if (!busy.compareAndSet(false, true)) return;
         launchButton.setEnabled(false);
@@ -362,7 +405,7 @@ public final class MainActivity extends Activity {
                 File script = copyAsset("load_overlay.js");
                 File injector = copyAsset("frida-inject");
                 String command =
-                        "set -eu\n"
+                        "set -eu\n" + ROOT_CHECK
                         + "dir=$(mktemp -d /data/local/tmp/universal-lib-launcher.XXXXXXXX)\n"
                         + "trap 'rm -f \"$dir/libuniversal_lib.so\" \"$dir/load_overlay.js\" \"$dir/frida-inject\"; rmdir \"$dir\"' EXIT\n"
                         + "chmod 0755 \"$dir\"\n"
@@ -375,17 +418,9 @@ public final class MainActivity extends Activity {
                         + "echo 'Universal LIB: starting injector'\n"
                         + "\"$dir/frida-inject\" -f " + quote(game.packageName)
                         + " -s \"$dir/load_overlay.js\" -P \"$params\" -e\n";
-                Process process = new ProcessBuilder("su", "-c", command).redirectErrorStream(true).start();
-                StringBuilder output = new StringBuilder();
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                        process.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        if (output.length() < 16000) output.append(line).append('\n');
-                    }
-                }
+                Process process = RootShell.start(command);
+                String message = readOutput(process);
                 int exit = process.waitFor();
-                String message = output.toString();
                 boolean loaded = exit == 0 && message.contains("Universal LIB loaded:");
                 boolean attempted = message.contains("Universal LIB: starting injector");
                 runOnUiThread(() -> {
@@ -412,14 +447,8 @@ public final class MainActivity extends Activity {
         stopButton.setEnabled(false);
         new Thread(() -> {
             try {
-                Process process = new ProcessBuilder("su", "-c", "am force-stop " + quote(target))
-                        .redirectErrorStream(true).start();
-                StringBuilder output = new StringBuilder();
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                        process.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) output.append(line).append('\n');
-                }
+                Process process = RootShell.start(ROOT_CHECK + "am force-stop " + quote(target));
+                String output = readOutput(process);
                 int exit = process.waitFor();
                 runOnUiThread(() -> {
                     status.setText(exit == 0 ? "Stopped " + target : "ERROR stopping game: " + output);
@@ -447,6 +476,18 @@ public final class MainActivity extends Activity {
             while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
         }
         return destination;
+    }
+
+    private static String readOutput(Process process) throws IOException {
+        StringBuilder output = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                process.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (output.length() < 16000) output.append(line).append('\n');
+            }
+        }
+        return output.toString();
     }
 
     private static String quote(String text) {

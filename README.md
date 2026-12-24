@@ -76,8 +76,11 @@ See [`config.ini.example`](config.ini.example).
 ## Troubleshooting
 
 The launcher's status distinguishes a reported library load from a confirmed
-working overlay. If root is denied, approve access only if you trust the
-launcher. If the injector fails, its error appears in launcher status; a
+working overlay. Use **Check root access** to diagnose the `su` command.
+If it cannot be found, confirm root is active in Tiramisu and that
+Universal LIB Launcher is allowed in the root manager; root access from
+another app does not guarantee this app has access. If root is denied, approve
+access only if you trust the launcher. If the injector fails, its error appears in launcher status; a
 bundled binary does not guarantee that the operating system permits it to
 execute. If the game crashes, stop using the overlay for that game; the
 existing crash is not yet diagnosed.

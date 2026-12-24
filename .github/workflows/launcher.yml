@@ -59,8 +59,8 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=26 -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel 2
-          mkdir -p launcher/app/build/generated/overlay
-          cp build/libuniversal_lib.so launcher/app/build/generated/overlay/libuniversal_lib.so
+          mkdir -p launcher/app/build/generated/jniLibs/arm64-v8a
+          cp build/libuniversal_lib.so launcher/app/build/generated/jniLibs/arm64-v8a/libuniversal_lib.so
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -68,7 +68,8 @@ jobs:
         run: |
           gradle -p launcher --no-daemon assembleDebug
           cp launcher/app/build/outputs/apk/debug/app-debug.apk launcher/app/build/outputs/apk/debug/Universal-LIB-Launcher.apk
-          unzip -l launcher/app/build/outputs/apk/debug/Universal-LIB-Launcher.apk | grep -E 'assets/(frida-inject|FRIDA-COPYING.txt|FRIDA-LGPL-2.0.txt|libuniversal_lib.so|load_overlay.js)$'
+          unzip -l launcher/app/build/outputs/apk/debug/Universal-LIB-Launcher.apk | grep -E '(assets/(frida-inject|FRIDA-COPYING.txt|FRIDA-LGPL-2.0.txt|load_overlay.js)|lib/arm64-v8a/libuniversal_lib.so)$'
+          unzip -l launcher/app/build/outputs/apk/debug/Universal-LIB-Launcher.apk | grep -q 'lib/arm64-v8a/libuniversal_lib.so$'
       - uses: actions/upload-artifact@v4
         with:
           name: Universal-LIB-launcher-prototype

@@ -16,11 +16,11 @@ inside its process, without QuestPatcher or modifying the game's files.
    The experimental APK remains version 0.1.0 during development.
 2. Sideload the APK onto your Quest. It appears as **Universal LIB Launcher**
    in your installed apps.
-3. On Android 11 or later, enable **Wireless debugging** in Developer options.
-   In the launcher, open settings and choose **Pair device with pairing code**.
-   Enter the pairing dialog's port and six-digit code in the launcher and tap
-   **Pair with code**. Then enter the *different* connection port from the main
-   Wireless debugging screen and tap **Connect**.
+3. On Android 11 or later, open Android settings from the launcher. If an app
+   information page appears, tap **Open**. Enable **Wireless debugging** in
+   Developer options, select **Pair device with pairing code**, and enter the
+   six-digit code in the launcher while the dialog is open. The launcher tries
+   to discover both ports automatically and then connect.
 4. Choose **Check root access**. If root is confirmed, select a permitted game
    and choose **Launch with FPS overlay**.
 5. If the game does not start or remains suspended, return to the launcher and
@@ -81,9 +81,11 @@ See [`config.ini.example`](config.ini.example).
 
 ## Troubleshooting
 
-The pairing port and connection port are different and can change. If a saved
-connection fails after a restart, enter the current connection port and tap
-**Connect**; if authorization was revoked, pair again. The launcher connects
+If discovery fails, use **Manual ports**: the pairing port is shown in the
+pairing dialog, while the separate connection port is on the main Wireless
+debugging screen. Ports can change after restarting wireless debugging; enter
+the current connection port and tap **Connect** if automatic reconnect fails.
+If authorization was revoked, pair again. The launcher connects
 only to the headset's loopback address, stores its ADB identity in private app
 storage and does not save the pairing code. Turn off wireless debugging when
 not in use. The ADB library's authors note it has not received a security audit.
@@ -93,7 +95,9 @@ working overlay. Use **Check root access** to check the ADB shell. An app's
 SukiSU grant does not guarantee that the ADB shell has root, and a successful
 connection alone does not grant root. The launcher checks its effective UID
 and invokes `su` only if necessary; it does not bypass root permissions.
-If the injector
+The overlay is packaged as an installed native library instead of loading it
+from `/data/local/tmp`; whether another game's process can load that path
+remains unverified. If the injector
 fails, its error appears in launcher status; a
 bundled binary does not guarantee that the operating system permits it to
 execute. If the game crashes, stop using the overlay for that game; the
@@ -124,8 +128,8 @@ build-tools 35.0.0, curl, xz and sha256sum. Fetch the pinned injector and
 licence texts and copy the native output into the generated asset directory:
 
 ```sh
-mkdir -p launcher/app/build/generated/overlay
-cp build/libuniversal_lib.so launcher/app/build/generated/overlay/
+mkdir -p launcher/app/build/generated/jniLibs/arm64-v8a
+cp build/libuniversal_lib.so launcher/app/build/generated/jniLibs/arm64-v8a/
 bash launcher/prepare-frida.sh
 gradle -p launcher --no-daemon assembleDebug
 ```

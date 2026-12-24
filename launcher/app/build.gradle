@@ -4,10 +4,13 @@ plugins {
 
 tasks.named('preBuild') {
     doFirst {
-        ['libuniversal_lib.so', 'frida-inject', 'FRIDA-COPYING.txt', 'FRIDA-LGPL-2.0.txt'].each { name ->
+        ['frida-inject', 'FRIDA-COPYING.txt', 'FRIDA-LGPL-2.0.txt'].each { name ->
             if (!file("$buildDir/generated/overlay/$name").isFile()) {
                 throw new GradleException("Missing launcher asset $name; see README build instructions.")
             }
+        }
+        if (!file("$buildDir/generated/jniLibs/arm64-v8a/libuniversal_lib.so").isFile()) {
+            throw new GradleException("Missing native overlay library; see README build instructions.")
         }
     }
 }
@@ -20,7 +23,7 @@ android {
         applicationId 'com.blobraccoon.universallib.launcher'
         minSdk 26
         targetSdk 35
-        versionCode 8
+        versionCode 9
         versionName '0.1.0'
         ndk {
             abiFilters 'arm64-v8a'
@@ -30,8 +33,12 @@ android {
     sourceSets {
         main {
             assets.srcDir "$buildDir/generated/overlay"
+            jniLibs.srcDir "$buildDir/generated/jniLibs"
             java.srcDirs += ['../vendor/libadb/src/main/java', '../vendor/spake2/src/main/java']
         }
+    }
+    packagingOptions {
+        jniLibs.useLegacyPackaging = true
     }
 }
 

@@ -10,6 +10,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.InputType;
@@ -24,6 +25,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -61,6 +63,7 @@ public final class MainActivity extends Activity {
     private EditText pairingCode;
     private EditText connectionPort;
     private TextView pairingStatus;
+    private LinearLayout manualPorts;
     private WirelessAdb adb;
 
     private static final class Game {
@@ -121,24 +124,19 @@ public final class MainActivity extends Activity {
         TextView pairingTitle = text("Connect this headset", 22, TEXT);
         pairingTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         pairingPanel.addView(pairingTitle);
-        TextView pairingHelp = text("In Android Developer options, turn on Wireless debugging. "
-                + "Choose Pair device with pairing code. Enter its pairing port and code below. "
-                + "After pairing, enter the separate port shown on the Wireless debugging screen. "
-                + "Both connections stay on this headset.", 14, MUTED);
+        TextView pairingHelp = text("In Android settings, open Developer options and turn on "
+                + "Wireless debugging. Choose Pair device with pairing code, then enter the code "
+                + "below while the pairing dialog is open. The connection stays on this headset.",
+                14, MUTED);
         addSpaced(pairingPanel, pairingHelp, 12);
-        Button settings = button("Open Android developer settings");
+        Button settings = button("Open Android settings");
         settings.setOnClickListener(v -> openDeveloperSettings());
         addSpaced(pairingPanel, settings, 12);
-        pairingPort = numberField("Pairing port");
-        addSpaced(pairingPanel, pairingPort, 8);
         pairingCode = numberField("Six-digit pairing code");
         pairingCode.setTransformationMethod(PasswordTransformationMethod.getInstance());
         pairingCode.setSaveEnabled(false);
         addSpaced(pairingPanel, pairingCode, 8);
-        connectionPort = numberField("Wireless debugging connection port");
-        addSpaced(pairingPanel, connectionPort, 8);
         int savedPort = getPreferences(MODE_PRIVATE).getInt("adb_connection_port", 0);
-        if (savedPort != 0) connectionPort.setText(Integer.toString(savedPort));
         Button pair = button("Pair with code");
         pair.setOnClickListener(v -> connectAdb(true));
         addSpaced(pairingPanel, pair, 12);
@@ -147,6 +145,17 @@ public final class MainActivity extends Activity {
         addSpaced(pairingPanel, reconnect, 8);
         pairingStatus = text("Enter the ports shown in Android settings.", 14, MUTED);
         addSpaced(pairingPanel, pairingStatus, 12);
+        Button manual = button("Manual ports (if discovery fails)");
+        addSpaced(pairingPanel, manual, 8);
+        manualPorts = panel();
+        manualPorts.setVisibility(View.GONE);
+        pairingPanel.addView(manualPorts);
+        pairingPort = numberField("Pairing port (optional)");
+        addSpaced(manualPorts, pairingPort, 8);
+        connectionPort = numberField("Connection port (optional)");
+        addSpaced(manualPorts, connectionPort, 8);
+        manual.setOnClickListener(v -> manualPorts.setVisibility(
+                manualPorts.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
 
         homePanel = panel();
         content.addView(homePanel);
@@ -217,7 +226,7 @@ public final class MainActivity extends Activity {
         showPairing("Checking the saved wireless debugging connection...");
         setContentView(layout);
         if (savedPort != 0) connectAdb(false);
-        else pairingStatus.setText("Open settings and enter the pairing details.");
+        else pairingStatus.setText("Open settings and enter the pairing code.");
     }
 
     @Override public void onResume() {
@@ -271,13 +280,24 @@ public final class MainActivity extends Activity {
     }
 
     private void openDeveloperSettings() {
-        for (String action : new String[]{Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
-                Settings.ACTION_SETTINGS}) {
+        Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                .setData(Uri.parse("package:com.android.settings"))
+                .setPackage("com.android.settings")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        Intent launch = getPackageManager().getLaunchIntentForPackage("com.android.settings");
+        for (Intent intent : new Intent[]{details, launch,
+                new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                        .setPackage("com.android.settings")}) {
+            if (intent == null) continue;
             try {
-                startActivity(new Intent(action));
+                if (intent == details) Toast.makeText(this,
+                        "On the app info screen, tap Open.", Toast.LENGTH_LONG).show();
+                startActivity(intent);
+                pairingStatus.setText("If the app information screen opens, tap Open, then "
+                        + "find Developer options and Wireless debugging.");
                 return;
             } catch (ActivityNotFoundException | SecurityException ignored) {
-                // Try the general Settings screen next.
+                // Try the next Android Settings entry point.
             }
         }
         pairingStatus.setText("Could not open Settings. Open Developer options manually.");
@@ -289,8 +309,10 @@ public final class MainActivity extends Activity {
         final int pairPort;
         final String code;
         try {
-            port = pairFirst ? 0 : AdbCommands.port(connectionPort.getText().toString());
-            pairPort = pairFirst ? AdbCommands.port(pairingPort.getText().toString()) : 0;
+            String connectionText = connectionPort.getText().toString().trim();
+            String pairingText = pairingPort.getText().toString().trim();
+            port = connectionText.isEmpty() ? 0 : AdbCommands.port(connectionText);
+            pairPort = !pairFirst || pairingText.isEmpty() ? 0 : AdbCommands.port(pairingText);
             code = pairFirst ? pairingCode.getText().toString().trim() : "";
             if (pairFirst && !AdbCommands.pairingCode(code))
                 throw new IOException("Enter the six-digit pairing code.");
@@ -300,8 +322,9 @@ public final class MainActivity extends Activity {
         }
         if (!busy.compareAndSet(false, true)) return;
         pairingCode.setText("");
-        pairingStatus.setText(pairFirst ? "Pairing..." : "Connecting...");
+        pairingStatus.setText(pairFirst ? "Finding the pairing port..." : "Finding the connection port...");
         new Thread(() -> {
+            boolean paired = false;
             try {
                 if (!pairFirst && adb != null) {
                     adb.disconnect();
@@ -309,13 +332,16 @@ public final class MainActivity extends Activity {
                 }
                 if (adb == null) adb = new WirelessAdb(getApplicationContext());
                 if (pairFirst) {
-                    adb.pairLocal(pairPort, code);
-                    runOnUiThread(() -> pairingStatus.setText("Paired. Enter the connection port "
-                            + "from the main Wireless debugging screen and tap Connect."));
-                    return;
+                    int resolvedPairPort = pairPort != 0 ? pairPort : LocalAdbDiscovery.findPort(
+                            getApplicationContext(), "_adb-tls-pairing._tcp");
+                    adb.pairLocal(resolvedPairPort, code);
+                    paired = true;
+                    runOnUiThread(() -> pairingStatus.setText("Paired. Finding the connection port..."));
                 }
-                adb.connectLocal(port);
-                getPreferences(MODE_PRIVATE).edit().putInt("adb_connection_port", port).apply();
+                int resolvedPort = port != 0 ? port : LocalAdbDiscovery.findPort(
+                        getApplicationContext(), "_adb-tls-connect._tcp");
+                adb.connectLocal(resolvedPort);
+                getPreferences(MODE_PRIVATE).edit().putInt("adb_connection_port", resolvedPort).apply();
                 runOnUiThread(() -> {
                     pairingPanel.setVisibility(View.GONE);
                     tabs.setVisibility(View.VISIBLE);
@@ -324,7 +350,7 @@ public final class MainActivity extends Activity {
                 });
             } catch (Exception error) {
                 if (error instanceof InterruptedException) Thread.currentThread().interrupt();
-                if (!pairFirst && adb != null) {
+                if (adb != null && adb.getAdbConnection() != null) {
                     try {
                         adb.disconnect();
                     } catch (IOException closeError) {
@@ -332,9 +358,15 @@ public final class MainActivity extends Activity {
                     }
                     adb = null;
                 }
-                runOnUiThread(() -> pairingStatus.setText((pairFirst ? "Pairing" : "Connection") + " failed ("
-                        + error.getClass().getSimpleName() + "). Check wireless debugging, "
-                        + "both ports and the pairing code, then retry."));
+                final boolean pairingSucceeded = paired;
+                runOnUiThread(() -> {
+                    manualPorts.setVisibility(View.VISIBLE);
+                    pairingStatus.setText((pairingSucceeded ? "Paired, but connection failed. "
+                            : pairFirst ? "Pairing failed. " : "Connection failed. ")
+                            + error.getClass().getSimpleName() + ": "
+                            + (error.getMessage() == null ? "Check wireless debugging." : error.getMessage())
+                            + " Enter the port manually if needed.");
+                });
             } finally {
                 busy.set(false);
             }
@@ -499,20 +531,20 @@ public final class MainActivity extends Activity {
         status.setText("Preparing prototype through wireless ADB.\n");
         new Thread(() -> {
             try {
-                File library = copyAsset("libuniversal_lib.so");
+                File library = new File(getApplicationInfo().nativeLibraryDir, "libuniversal_lib.so");
+                if (!library.isFile()) throw new IOException("Installed overlay library is missing.");
                 File script = copyAsset("load_overlay.js");
                 File injector = copyAsset("frida-inject");
                 String command =
                         "set -eu\n" + ROOT_CHECK
                         + "dir=$(mktemp -d /data/local/tmp/universal-lib-launcher.XXXXXXXX)\n"
-                        + "trap 'rm -f \"$dir/libuniversal_lib.so\" \"$dir/load_overlay.js\" \"$dir/frida-inject\"; rmdir \"$dir\"' EXIT\n"
+                        + "trap 'rm -f \"$dir/load_overlay.js\" \"$dir/frida-inject\"; rmdir \"$dir\"' EXIT\n"
                         + "chmod 0755 \"$dir\"\n"
-                        + "cp " + quote(library.getAbsolutePath()) + " \"$dir/libuniversal_lib.so\"\n"
                         + "cp " + quote(script.getAbsolutePath()) + " \"$dir/load_overlay.js\"\n"
                         + "cp " + quote(injector.getAbsolutePath()) + " \"$dir/frida-inject\"\n"
-                        + "chmod 0644 \"$dir/libuniversal_lib.so\" \"$dir/load_overlay.js\"\n"
+                        + "chmod 0644 \"$dir/load_overlay.js\"\n"
                         + "chmod 0755 \"$dir/frida-inject\"\n"
-                        + "params=$(printf '{\"library\":\"%s/libuniversal_lib.so\"}' \"$dir\")\n"
+                        + "params=$(printf '{\"library\":\"%s\"}' " + quote(library.getAbsolutePath()) + ")\n"
                         + "echo 'Universal LIB: starting injector'\n"
                         + "\"$dir/frida-inject\" -f " + quote(game.packageName)
                         + " -s \"$dir/load_overlay.js\" -P \"$params\" -e\n";

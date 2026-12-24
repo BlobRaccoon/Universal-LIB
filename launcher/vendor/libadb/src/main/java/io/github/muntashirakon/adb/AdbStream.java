@@ -119,6 +119,10 @@ public class AdbStream implements Closeable {
         mWriteReady.set(true);
     }
 
+    boolean isWriteReady() {
+        return mWriteReady.get();
+    }
+
     /**
      * Called by the connection thread to notify that the stream was closed by the peer.
      */
@@ -154,7 +158,7 @@ public class AdbStream implements Closeable {
         synchronized (mReadQueue) {
             byte[] data;
             // Wait for the connection to close or data to be received
-            while ((data = mReadQueue.poll()) == null && !mIsClosed) {
+            while ((data = mReadQueue.poll()) == null && !mIsClosed && !mPendingClose) {
                 try {
                     mReadQueue.wait();
                 } catch (InterruptedException e) {
@@ -170,10 +174,6 @@ public class AdbStream implements Closeable {
                 if (mReadBuffer.hasRemaining()) {
                     return readBuffer(bytes, offset, length);
                 }
-            }
-
-            if (mIsClosed) {
-                throw new IOException("Stream closed.");
             }
 
             if (mPendingClose && mReadQueue.isEmpty()) {

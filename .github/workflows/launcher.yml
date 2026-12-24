@@ -25,6 +25,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/adb-test"
           javac -d "$RUNNER_TEMP/adb-test" launcher/app/src/main/java/com/blobraccoon/universallib/launcher/AdbCommands.java launcher/tests/AdbCommandsTest.java
           java -cp "$RUNNER_TEMP/adb-test" com.blobraccoon.universallib.launcher.AdbCommandsTest
+      - name: Test ADB stream closure
+        run: |
+          mkdir -p "$RUNNER_TEMP/adb-stream-test"
+          javac -d "$RUNNER_TEMP/adb-stream-test" \
+            launcher/tests/adb-stream-fixtures/*.java \
+            launcher/vendor/libadb/src/main/java/io/github/muntashirakon/adb/AdbStream.java \
+            launcher/vendor/libadb/src/main/java/io/github/muntashirakon/adb/AdbInputStream.java \
+            launcher/vendor/libadb/src/main/java/io/github/muntashirakon/adb/AdbOutputStream.java \
+            launcher/vendor/libadb/src/main/java/io/github/muntashirakon/adb/AdbPairingRequiredException.java
+          java -cp "$RUNNER_TEMP/adb-stream-test" io.github.muntashirakon.adb.AdbStreamTest
       - name: Test native configuration and statistics
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror native/tests/stats_test.cpp -o "$RUNNER_TEMP/stats_test"

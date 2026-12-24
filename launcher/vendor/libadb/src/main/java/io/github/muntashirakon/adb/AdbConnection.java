@@ -508,12 +508,11 @@ public class AdbConnection implements Closeable {
         AdbStream stream = new AdbStream(this, localId);
         mOpenedStreams.put(localId, stream);
 
-        // Send OPEN
-        sendPacket(AdbProtocol.generateOpen(localId, Objects.requireNonNull(destination)));
-
-        // Wait for the connection thread to receive the OKAY
         synchronized (stream) {
-            stream.wait();
+            sendPacket(AdbProtocol.generateOpen(localId, Objects.requireNonNull(destination)));
+            while (!stream.isWriteReady() && !stream.isClosed()) {
+                stream.wait();
+            }
         }
 
         // Check if the OPEN request was rejected

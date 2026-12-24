@@ -142,8 +142,8 @@ source is available at [frida-core 17.32.1](https://github.com/frida/frida-core/
 Wireless ADB uses vendored [LibADB Android 3.1.1](https://github.com/MuntashirAkon/libadb-android/tree/3.1.1)
 and [spake2-java 3.0.0](https://github.com/MuntashirAkon/spake2-java/tree/3.0.0).
 Their source and license notices are under `launcher/vendor`; notices are also
-included in the APK. LibADB's TLS context is created per connection so that
-reconnecting does not reuse a destroyed key. Conscrypt and Bouncy Castle are
+included in the APK. Local LibADB changes fix connection reuse and stream
+handling; see `launcher/vendor/README.md`. Conscrypt and Bouncy Castle are
 obtained from Maven Central.
 
 ## Repository layout

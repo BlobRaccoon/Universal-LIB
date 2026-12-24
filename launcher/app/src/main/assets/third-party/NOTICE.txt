@@ -1,0 +1,7 @@
+Conscrypt 2.5.3 is Copyright The Conscrypt Authors and distributed under the
+Apache License 2.0. The license text is included in libadb/LICENSES/Apache-2.0.
+Source: https://github.com/google/conscrypt/tree/2.5.3
+
+Bouncy Castle 1.87 is Copyright (c) 2000-2026 The Legion of the Bouncy Castle
+Inc. and distributed under the MIT license. The MIT license text is included in
+libadb/LICENSES/MIT. Source: https://github.com/bcgit/bc-java/tree/r1rv87

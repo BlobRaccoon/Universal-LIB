@@ -6,32 +6,64 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync('launcher/app/src/main/assets/load_overlay.js', 'utf8');
 
-function run(moduleLoad, parameters, setenvResult = 0) {
+function run(moduleLoad, parameters, setenvResult = 0, initiallyLoaded = []) {
   const messages = [];
   const calls = [];
+  const hooks = [];
+  let observer;
   const context = {
     rpc: { exports: {} },
     Module: { load: moduleLoad, getGlobalExportByName: name => name },
     Memory: { allocUtf8String: value => value },
     NativeFunction: function (name) {
-      assert.equal(name, 'setenv');
-      return (...args) => { calls.push(args); return setenvResult; };
+      if (name === 'setenv')
+        return (...args) => { calls.push(args); return setenvResult; };
+      assert.equal(name, 'ulib_hook_gipa');
+      return target => hooks.push(target);
     },
+    Process: { attachModuleObserver(value) {
+      observer = value;
+      initiallyLoaded.forEach(module => observer.onAdded(module));
+    } },
     console: {
       log: message => messages.push(message),
       error: message => messages.push(message),
     },
   };
   vm.runInNewContext(source, context);
-  return { messages, calls, init: () => context.rpc.exports.init('early', parameters) };
+  return { messages, calls, hooks, add: module => observer.onAdded(module),
+    init: () => context.rpc.exports.init('early', parameters) };
 }
 
-const success = run(path => ({ path }), { library: '/test/overlay.so', renderer: 'surface' });
+function library(path) {
+  return { path, getExportByName: name => {
+    assert.equal(name, 'ulib_hook_gipa');
+    return name;
+  } };
+}
+function loader(target) {
+  return { name: 'libopenxr_loader.so', findExportByName: name => {
+    assert.equal(name, 'xrGetInstanceProcAddr');
+    return target;
+  } };
+}
+
+const success = run(library, { library: '/test/overlay.so', renderer: 'surface' });
 success.init();
 assert.deepEqual(success.messages, ['Universal LIB loaded: /test/overlay.so']);
 assert.deepEqual(success.calls, [['UNIVERSAL_LIB_RENDERER', 'surface', 1]]);
+success.add({ name: 'other.so' });
+success.add(loader(null));
+success.add(loader('gipa'));
+success.add(loader('duplicate'));
+assert.deepEqual(success.hooks, ['gipa']);
+const existing = run(library, { library: '/test/overlay.so', renderer: 'auto' }, 0,
+                     [loader('already-loaded')]);
+existing.init();
+existing.add(loader('duplicate'));
+assert.deepEqual(existing.hooks, ['already-loaded']);
 for (const renderer of ['auto', 'gles']) {
-  const selected = run(path => ({ path }), { library: '/test/overlay.so', renderer });
+  const selected = run(library, { library: '/test/overlay.so', renderer });
   selected.init();
   assert.deepEqual(selected.calls, [['UNIVERSAL_LIB_RENDERER', renderer, 1]]);
 }
@@ -51,3 +83,9 @@ assert.throws(invalid.init, /Invalid overlay renderer/);
 const noEnvironment = run(() => { throw new Error('unexpected load'); },
                           { library: '/test/overlay.so', renderer: 'gles' }, -1);
 assert.throws(noEnvironment.init, /Could not select overlay renderer/);
+
+const missingHook = run(path => ({ path, getExportByName: () => {
+  throw new Error('missing hook export');
+} }), { library: '/test/overlay.so', renderer: 'auto' });
+assert.throws(missingHook.init, /missing hook export/);
+assert.match(missingHook.messages[0], /Universal LIB load failed:.*missing hook export/);

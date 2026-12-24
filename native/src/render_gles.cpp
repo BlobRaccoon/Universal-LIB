@@ -12,7 +12,7 @@ bool GlesRenderer::init(XrSession session, const XrGraphicsBindingOpenGLESAndroi
     gameContext_ = binding.context;
     if (!xr_.formats || !xr_.create || !xr_.destroy || !xr_.images ||
         !xr_.acquire || !xr_.wait || !xr_.release ||
-        display_ == EGL_NO_DISPLAY || gameContext_ == EGL_NO_CONTEXT || !config_) {
+        display_ == EGL_NO_DISPLAY || gameContext_ == EGL_NO_CONTEXT) {
         std::snprintf(error, errorSize, "GLES binding or OpenXR functions missing");
         return false;
     }

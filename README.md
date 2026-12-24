@@ -12,8 +12,7 @@ its process, without QuestPatcher or modifying the game's files.
 ## Download and install
 
 1. Download `Universal-LIB-Launcher.apk` from the
-   [experimental launcher release](https://github.com/BlobRaccoon/Universal-LIB/releases/tag/launcher-v0.1.0).
-   The experimental APK remains version 0.1.0 during development.
+   [latest experimental launcher release](https://github.com/BlobRaccoon/Universal-LIB/releases).
 2. Sideload the APK onto your Quest. It appears as **Universal LIB Launcher**
    in your installed apps.
 3. On Android 11 or later, open Android settings from the launcher. If an app
@@ -26,8 +25,9 @@ its process, without QuestPatcher or modifying the game's files.
 5. If the game does not start or remains suspended, return to the launcher and
    choose **Stop launched game**. Launcher status can be copied from the app.
 
-The APK is a debug-signed prototype, not a production release. A future APK
-signed with a different key may require uninstalling this one before installing.
+The APK is a debug-signed prototype, not a production-signed release. A future
+APK signed with a different key may require uninstalling this one before
+installing.
 
 ## Requirements and compatibility
 
@@ -105,7 +105,10 @@ storage and does not save the pairing code. Turn off wireless debugging when
 not in use. The ADB library's authors note it has not received a security audit.
 
 The launcher's status distinguishes a reported library load from a confirmed
-working overlay and automatically collects recent overlay messages after launch.
+working overlay. Native modes poll the game's status file for up to 90 seconds
+after a reported load, stopping on an error or the first submitted overlay
+quad. Submission does not confirm that the headset displays the overlay. Unity
+mode collects recent log messages once.
 Use **Check root access** to check the ADB shell. An app's
 SukiSU grant does not guarantee that the ADB shell has root, and a successful
 connection alone does not grant root. The launcher checks its effective UID
@@ -117,6 +120,9 @@ fails, its error appears in launcher status; a
 bundled binary does not guarantee that the operating system permits it to
 execute. If the game crashes, stop using the overlay for that game; the
 existing crash is not yet diagnosed.
+The loader observer locates `xrGetInstanceProcAddr` through Frida even when
+Android linker namespaces hide it from the overlay library. Games using direct
+OpenXR exports may still be incompatible if those exports cannot be hooked.
 
 When available, the overlay writes `universal-lib-status.txt` in the same game
 files directory as the configuration and logs under the `UniversalLIB` tag.

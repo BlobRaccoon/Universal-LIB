@@ -34,6 +34,31 @@ final class AdbCommands {
                 + "else logcat -d -t 200 --pid=\"$1\" -s UniversalLIB:V; fi";
     }
 
+    static String overlayStatusFile(String packageName) {
+        String path = "/sdcard/Android/data/" + packageName + "/files/universal-lib-status.txt";
+        return "if [ -e " + quote(path) + " ]; then cat " + quote(path)
+                + "; else echo 'Waiting for overlay status file.'; fi";
+    }
+
+    static String clearOverlayStatusFile(String packageName) {
+        return "rm -f " + quote("/sdcard/Android/data/" + packageName
+                + "/files/universal-lib-status.txt");
+    }
+
+    enum OverlayState { WAITING, READY, ERROR }
+
+    static OverlayState overlayState(String output) {
+        OverlayState state = OverlayState.WAITING;
+        for (String line : output.split("\n")) {
+            if (line.startsWith("Overlay quad layers submitted successfully"))
+                state = OverlayState.READY;
+            else if (line.startsWith("CANNOT RUN") || line.startsWith("STOPPED")
+                    || line.startsWith("ERROR"))
+                state = OverlayState.ERROR;
+        }
+        return state;
+    }
+
     private static String quote(String text) {
         return "'" + text.replace("'", "'\\''") + "'";
     }

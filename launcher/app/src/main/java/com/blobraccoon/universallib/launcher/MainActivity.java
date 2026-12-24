@@ -12,6 +12,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
 import android.text.method.PasswordTransformationMethod;
@@ -38,6 +39,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public final class MainActivity extends Activity {
     private static final int BACKGROUND = Color.rgb(24, 24, 24);
@@ -47,6 +49,7 @@ public final class MainActivity extends Activity {
             + "echo 'ERROR: ADB shell did not obtain root. Check SukiSU root access for the shell.'; "
             + "exit 13; fi\n";
     private final AtomicBoolean busy = new AtomicBoolean(false);
+    private final AtomicInteger statusGeneration = new AtomicInteger();
     private final List<Game> games = new ArrayList<>();
     private TextView status;
     private Spinner selector;
@@ -252,6 +255,11 @@ public final class MainActivity extends Activity {
     @Override public void onResume() {
         super.onResume();
         if (toolsPanel != null) refreshTools();
+    }
+
+    @Override public void onDestroy() {
+        statusGeneration.incrementAndGet();
+        super.onDestroy();
     }
 
     private int dp(int value) {
@@ -552,6 +560,7 @@ public final class MainActivity extends Activity {
 
     private void launch(Game game, String renderer) {
         if (!busy.compareAndSet(false, true)) return;
+        final int generation = statusGeneration.incrementAndGet();
         launchButton.setEnabled(false);
         stopButton.setEnabled(false);
         status.setText("Preparing prototype through wireless ADB.\n");
@@ -565,6 +574,7 @@ public final class MainActivity extends Activity {
                 File injector = copyAsset("frida-inject");
                 String command =
                         "set -eu\n" + ROOT_CHECK
+                        + (unity ? "" : AdbCommands.clearOverlayStatusFile(game.packageName) + "\n")
                         + "dir=$(mktemp -d /data/local/tmp/universal-lib-launcher.XXXXXXXX)\n"
                         + "trap 'rm -f \"$dir/load_overlay.js\" \"$dir/frida-inject\"; rmdir \"$dir\"' EXIT\n"
                         + "chmod 0755 \"$dir\"\n"
@@ -589,13 +599,18 @@ public final class MainActivity extends Activity {
                 boolean attempted = message.contains("Universal LIB: starting injector");
                 runOnUiThread(() -> {
                     launchedPackage = attempted ? game.packageName : null;
-                    status.setText((loaded ? "Overlay started. Check the game; rendering is unverified.\n"
+                    status.setText((loaded ? (unity
+                            ? "Unity script started. Check the game; rendering is unverified.\n"
+                            : "Library loaded, waiting for overlay.\n")
                             : "Launch or overlay loading was not confirmed. Exit " + exit
                             + ". The game may still be running; use Stop if needed.\n")
                             + message);
                     stopButton.setEnabled(launchedPackage != null);
                 });
-                if (loaded) collectOverlayStatus(game.packageName, unity ? 25000 : 10000);
+                if (loaded) {
+                    if (unity) collectOverlayStatus(game.packageName, 25000, generation);
+                    else pollNativeOverlayStatus(game.packageName, generation, adb);
+                }
             } catch (IOException | InterruptedException error) {
                 if (error instanceof InterruptedException) Thread.currentThread().interrupt();
                 runOnUiThread(() -> status.setText("ERROR: " + error.getMessage()
@@ -607,7 +622,47 @@ public final class MainActivity extends Activity {
         }, "overlay-launch").start();
     }
 
-    private void collectOverlayStatus(String packageName, long delayMs) {
+    private void pollNativeOverlayStatus(String packageName, int generation, WirelessAdb connection) {
+        new Thread(() -> {
+            long deadline = SystemClock.elapsedRealtime() + 90000;
+            String details = "No overlay status yet.";
+            try {
+                while (generation == statusGeneration.get()) {
+                    WirelessAdb.Result result = connection.executeRoot(
+                            ROOT_CHECK + AdbCommands.overlayStatusFile(packageName));
+                    if (result.exitCode != 0)
+                        throw new IOException("status read failed (exit " + result.exitCode
+                                + "): " + result.output);
+                    details = result.output.trim();
+                    AdbCommands.OverlayState state = AdbCommands.overlayState(details);
+                    boolean timedOut = SystemClock.elapsedRealtime() >= deadline;
+                    String heading = state == AdbCommands.OverlayState.READY
+                            ? "Overlay submitted; headset visibility is unverified."
+                            : state == AdbCommands.OverlayState.ERROR
+                            ? "Overlay reported an error; it may still recover."
+                            : timedOut ? "Timed out waiting for overlay; visibility is unverified."
+                            : "Library loaded, waiting for overlay.";
+                    String current = heading + "\nOverlay status:\n" + details;
+                    runOnUiThread(() -> {
+                        if (generation == statusGeneration.get() && packageName.equals(launchedPackage))
+                            status.setText(current);
+                    });
+                    if (state != AdbCommands.OverlayState.WAITING || timedOut) return;
+                    Thread.sleep(2000);
+                }
+            } catch (IOException | InterruptedException error) {
+                if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+                String message = "Could not read overlay status: " + error.getMessage()
+                        + "\nLast status:\n" + details;
+                runOnUiThread(() -> {
+                    if (generation == statusGeneration.get() && packageName.equals(launchedPackage))
+                        status.setText(message);
+                });
+            }
+        }, "native-overlay-status").start();
+    }
+
+    private void collectOverlayStatus(String packageName, long delayMs, int generation) {
         new Thread(() -> {
             String details;
             try {
@@ -622,7 +677,7 @@ public final class MainActivity extends Activity {
             }
             String finalDetails = details;
             runOnUiThread(() -> {
-                if (packageName.equals(launchedPackage))
+                if (generation == statusGeneration.get() && packageName.equals(launchedPackage))
                     status.append("\nOverlay status:\n" + finalDetails);
             });
         }, "overlay-status").start();
@@ -631,6 +686,7 @@ public final class MainActivity extends Activity {
     private void stopGame() {
         String target = launchedPackage;
         if (target == null || !busy.compareAndSet(false, true)) return;
+        statusGeneration.incrementAndGet();
         stopButton.setEnabled(false);
         new Thread(() -> {
             try {

@@ -52,4 +52,11 @@ void load_config(const char* directory, Config& config) {
             config.updateMs = static_cast<uint32_t>(std::clamp(number, 16.0F, 5000.0F));
         else if (std::strcmp(line, "visible") == 0) config.visible = number != 0.0F;
     }
+    const char* renderer = std::getenv("UNIVERSAL_LIB_RENDERER");
+    if (renderer) {
+        if (std::strcmp(renderer, "auto") == 0) config.renderer = Renderer::Auto;
+        else if (std::strcmp(renderer, "surface") == 0) config.renderer = Renderer::Surface;
+        else if (std::strcmp(renderer, "gles") == 0) config.renderer = Renderer::Gles;
+        else report("ERROR: invalid launcher renderer '%s'; using configuration file", renderer);
+    }
 }

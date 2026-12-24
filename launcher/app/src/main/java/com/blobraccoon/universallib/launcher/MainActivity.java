@@ -50,6 +50,7 @@ public final class MainActivity extends Activity {
     private final List<Game> games = new ArrayList<>();
     private TextView status;
     private Spinner selector;
+    private Spinner overlayMethod;
     private Button launchButton;
     private Button stopButton;
     private String launchedPackage;
@@ -163,11 +164,12 @@ public final class MainActivity extends Activity {
         section.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         homePanel.addView(section);
         TextView warning = text("Experimental: the overlay has crashed games before. "
-                + "Use only with games that allow mods. Root is required.", 14, MUTED);
+                + "Use only with games that allow mods. Injection methods require root.",
+                14, MUTED);
         warning.setPadding(0, dp(8), 0, dp(20));
         homePanel.addView(warning);
 
-        TextView rootLabel = text("Root access required", 14, MUTED);
+        TextView rootLabel = text("Root access for injection methods", 14, MUTED);
         homePanel.addView(rootLabel);
         Button checkRoot = button("Check root access");
         checkRoot.setOnClickListener(v -> checkRoot(checkRoot));
@@ -190,7 +192,29 @@ public final class MainActivity extends Activity {
         addSpaced(homePanel, selector, 8);
         populateGames();
 
-        launchButton = button("Launch with FPS overlay");
+        TextView methodLabel = text("FPS display method", 14, MUTED);
+        addSpaced(homePanel, methodLabel, 16);
+        overlayMethod = new Spinner(this);
+        ArrayAdapter<String> methods = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, new String[]{
+                "Automatic (surface, then GLES)",
+                "Android surface (OpenXR)",
+                "OpenGL ES (OpenXR games only)",
+                "Meta OVR Metrics Tool (no injection)"
+        });
+        methods.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        overlayMethod.setAdapter(methods);
+        overlayMethod.setMinimumHeight(dp(56));
+        addSpaced(homePanel, overlayMethod, 8);
+        TextView methodHelp = text("Meta's method needs OVR Metrics Tool installed and its "
+                + "Performance HUD enabled first. GLES only works with OpenGL ES games.",
+                14, MUTED);
+        addSpaced(homePanel, methodHelp, 8);
+        Button metrics = button("Open or install OVR Metrics Tool");
+        metrics.setOnClickListener(v -> openMetricsTool());
+        addSpaced(homePanel, metrics, 8);
+
+        launchButton = button("Launch selected game");
         launchButton.setEnabled(!games.isEmpty());
         launchButton.setOnClickListener(v -> confirmLaunch());
         addSpaced(homePanel, launchButton, 16);
@@ -402,6 +426,20 @@ public final class MainActivity extends Activity {
         addTool("Lightning Launcher", new String[]{"com.threethan.launcher",
                 "com.threethan.launcher.metastore", "com.threethan.launcher.playstore"},
                 new String[]{"lightning launcher"});
+        addTool("OVR Metrics Tool", new String[]{}, new String[]{"ovr metrics tool"});
+    }
+
+    private void openMetricsTool() {
+        Intent launch = findTool(new String[]{}, new String[]{"ovr metrics tool"});
+        if (launch == null) {
+            launch = new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://www.meta.com/experiences/ovr-metrics-tool/2372625889463779/"));
+        }
+        try {
+            startActivity(launch);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            status.setText("Could not open OVR Metrics Tool or its store page: " + error.getMessage());
+        }
     }
 
     private void addTool(String label, String[] packages, String[] labels) {
@@ -489,6 +527,34 @@ public final class MainActivity extends Activity {
     private void confirmLaunch() {
         Game game = (Game) selector.getSelectedItem();
         if (game == null) return;
+        int method = overlayMethod.getSelectedItemPosition();
+        if (method == 3) {
+            Intent intent = getPackageManager().getLaunchIntentForPackage(game.packageName);
+            if (intent == null) {
+                Intent query = new Intent(Intent.ACTION_MAIN)
+                        .addCategory("com.oculus.intent.category.VR")
+                        .setPackage(game.packageName);
+                for (ResolveInfo result : getPackageManager().queryIntentActivities(query, 0)) {
+                    if (result.activityInfo != null && result.activityInfo.exported) {
+                        intent = new Intent(query).setClassName(game.packageName, result.activityInfo.name)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        break;
+                    }
+                }
+            }
+            if (intent == null) {
+                status.setText("Could not find a launchable activity for " + game.label + ".");
+                return;
+            }
+            try {
+                startActivity(intent);
+                status.setText("Launched without injection. OVR Metrics Tool's Performance HUD "
+                        + "must be enabled separately; its display is not verified.");
+            } catch (ActivityNotFoundException | SecurityException error) {
+                status.setText("Could not launch " + game.label + ": " + error.getMessage());
+            }
+            return;
+        }
         if (!game.packageName.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) {
             status.setText("Invalid package name; refusing to run a root command.");
             return;
@@ -499,7 +565,8 @@ public final class MainActivity extends Activity {
                         + "It may crash. Only continue if the game permits modding. "
                         + "The ADB shell must have root access.")
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Launch", (dialog, which) -> launch(game))
+                .setPositiveButton("Launch", (dialog, which) ->
+                        launch(game, method == 1 ? "surface" : method == 2 ? "gles" : "auto"))
                 .show();
     }
 
@@ -527,7 +594,7 @@ public final class MainActivity extends Activity {
         }, "root-check").start();
     }
 
-    private void launch(Game game) {
+    private void launch(Game game, String renderer) {
         if (!busy.compareAndSet(false, true)) return;
         launchButton.setEnabled(false);
         stopButton.setEnabled(false);
@@ -547,7 +614,8 @@ public final class MainActivity extends Activity {
                         + "cp " + quote(injector.getAbsolutePath()) + " \"$dir/frida-inject\"\n"
                         + "chmod 0644 \"$dir/load_overlay.js\"\n"
                         + "chmod 0755 \"$dir/frida-inject\"\n"
-                        + "params=$(printf '{\"library\":\"%s\"}' " + quote(library.getAbsolutePath()) + ")\n"
+                        + "params=$(printf '{\"library\":\"%s\",\"renderer\":\"%s\"}' "
+                        + quote(library.getAbsolutePath()) + " " + quote(renderer) + ")\n"
                         + "echo 'Universal LIB: starting injector'\n"
                         + "\"$dir/frida-inject\" -f " + quote(game.packageName)
                         + " -s \"$dir/load_overlay.js\" -P \"$params\" -e\n";

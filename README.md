@@ -32,8 +32,7 @@ signed with a different key may require uninstalling this one before installing.
 ## Requirements and compatibility
 
 - An arm64 Quest headset running Android 11 or later, with wireless debugging
-  enabled. Injection methods also need root available to the ADB shell
-  (either already root or via `su`).
+  enabled and root available to its ADB shell (either already root or via `su`).
 - A game that permits mods and uses `libopenxr_loader.so`. Games using VrApi or
   an incompatible OpenXR loader are not supported.
 - For the surface renderer, the runtime must support
@@ -45,7 +44,7 @@ injection timing may still prevent it from running or loading the library.
 No anti-cheat bypass or concealment is provided. Do not use the launcher where
 modding is prohibited.
 
-The **Tools** tab opens installed Tiramisu, SukiSU Nova, Lightning Launcher and OVR Metrics Tool when they can
+The **Tools** tab opens installed Tiramisu, SukiSU Nova and Lightning Launcher when they can
 be found; unavailable apps are dimmed. App visibility and custom package names
 can affect detection.
 
@@ -69,13 +68,6 @@ The launcher lets you choose automatic, Android surface, or GLES rendering
 before launching. The choice overrides `renderer` in the configuration file
 for that launch only; GLES requires an OpenGL ES game. These are experimental
 OpenXR paths and may not work with every game.
-
-Alternatively, install Meta's [OVR Metrics Tool](https://www.meta.com/experiences/ovr-metrics-tool/2372625889463779/),
-open it and enable its Performance HUD, then select **Meta OVR Metrics Tool
-(no injection)** and launch the game normally. This uses Meta's separate HUD,
-not the Universal LIB overlay, and its layout and metrics may differ. The app
-can open the tool or its store page; it does not automatically configure it.
-This method has not been tested with this launcher on a headset.
 
 ### Configuration
 

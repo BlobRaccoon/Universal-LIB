@@ -44,7 +44,7 @@ injection timing may still prevent it from running or loading the library.
 No anti-cheat bypass or concealment is provided. Do not use the launcher where
 modding is prohibited.
 
-The **Tools** tab opens installed Tiramisu and SukiSU Nova apps when they can
+The **Tools** tab opens installed Tiramisu, SukiSU Nova, and Lightning Launcher apps when they can
 be found; unavailable apps are dimmed. App visibility and custom package names
 can affect detection.
 
@@ -59,8 +59,8 @@ Hold **left grip + left trigger** to toggle the status panel; the small counter
 is intended to remain visible. This depends on the game exposing and polling
 the corresponding OpenXR actions.
 
-In an OpenGL ES session, `renderer=auto` tries the experimental GLES swapchain
-renderer and falls back to the Android surface renderer if setup fails. Vulkan
+In an OpenGL ES session, `renderer=auto` tries the Android surface renderer
+first and falls back to the experimental GLES renderer if setup fails. Vulkan
 sessions use the surface renderer, not a dedicated Vulkan renderer. Neither
 path has been verified with this launcher on a headset.
 
@@ -91,7 +91,8 @@ storage and does not save the pairing code. Turn off wireless debugging when
 not in use. The ADB library's authors note it has not received a security audit.
 
 The launcher's status distinguishes a reported library load from a confirmed
-working overlay. Use **Check root access** to check the ADB shell. An app's
+working overlay and automatically collects recent overlay messages after launch.
+Use **Check root access** to check the ADB shell. An app's
 SukiSU grant does not guarantee that the ADB shell has root, and a successful
 connection alone does not grant root. The launcher checks its effective UID
 and invokes `su` only if necessary; it does not bypass root permissions.

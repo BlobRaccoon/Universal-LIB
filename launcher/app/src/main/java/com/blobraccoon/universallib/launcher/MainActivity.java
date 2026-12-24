@@ -399,6 +399,9 @@ public final class MainActivity extends Activity {
         addTool("Tiramisu", new String[]{"tir.am.isu"}, new String[]{"tiramisu"});
         addTool("SukiSU Nova", new String[]{"com.sukisu.nova", "com.sukisu.nova.pr"},
                 new String[]{"sukisu", "sukisu nova"});
+        addTool("Lightning Launcher", new String[]{"com.threethan.launcher",
+                "com.threethan.launcher.metastore", "com.threethan.launcher.playstore"},
+                new String[]{"lightning launcher"});
     }
 
     private void addTool(String label, String[] packages, String[] labels) {
@@ -565,6 +568,7 @@ public final class MainActivity extends Activity {
                             + message);
                     stopButton.setEnabled(launchedPackage != null);
                 });
+                if (loaded) collectOverlayStatus(game.packageName);
             } catch (IOException | InterruptedException error) {
                 if (error instanceof InterruptedException) Thread.currentThread().interrupt();
                 runOnUiThread(() -> status.setText("ERROR: " + error.getMessage()
@@ -574,6 +578,27 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> launchButton.setEnabled(!games.isEmpty()));
             }
         }, "overlay-launch").start();
+    }
+
+    private void collectOverlayStatus(String packageName) {
+        new Thread(() -> {
+            String details;
+            try {
+                Thread.sleep(10000);
+                WirelessAdb.Result result = adb.executeRoot(AdbCommands.overlayStatus(packageName));
+                details = result.exitCode == 0
+                        ? (result.output.trim().isEmpty() ? "No overlay messages yet." : result.output)
+                        : "Could not read overlay status (exit " + result.exitCode + "): " + result.output;
+            } catch (IOException | InterruptedException error) {
+                if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+                details = "Could not read overlay status: " + error.getMessage();
+            }
+            String finalDetails = details;
+            runOnUiThread(() -> {
+                if (packageName.equals(launchedPackage))
+                    status.append("\nOverlay status:\n" + finalDetails);
+            });
+        }, "overlay-status").start();
     }
 
     private void stopGame() {

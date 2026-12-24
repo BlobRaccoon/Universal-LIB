@@ -7,6 +7,9 @@
         <package android:name="tir.am.isu" />
         <package android:name="com.sukisu.nova" />
         <package android:name="com.sukisu.nova.pr" />
+        <package android:name="com.threethan.launcher" />
+        <package android:name="com.threethan.launcher.metastore" />
+        <package android:name="com.threethan.launcher.playstore" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

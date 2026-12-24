@@ -27,5 +27,17 @@ public final class AdbCommandsTest {
         String root = AdbCommands.rootCommand("echo 'quoted'; exit 7");
         if (!root.contains("'echo '\\''quoted'\\''; exit 7'"))
             throw new AssertionError("Root command incorrectly quoted: " + root);
+
+        String command = AdbCommands.overlayStatus("game'quoted");
+        String fixture = "pidof() { [ \"$1\" = \"game'quoted\" ] && echo '123 456'; }; "
+                + "logcat() { printf '%s\\n' \"$*\"; };\n";
+        shell = new ProcessBuilder("sh", "-c", fixture + command).start();
+        output = new String(shell.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (shell.waitFor() != 0 || !output.equals("-d -t 200 --pid=123 -s UniversalLIB:V\n"))
+            throw new AssertionError("Incorrect overlay log request: " + output);
+        shell = new ProcessBuilder("sh", "-c", "pidof() { return 1; };\n" + command).start();
+        output = new String(shell.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (shell.waitFor() != 0 || !output.equals("Game process is not running.\n"))
+            throw new AssertionError("Missing game process not reported: " + output);
     }
 }

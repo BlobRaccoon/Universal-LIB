@@ -60,11 +60,12 @@ std::array<ActionSlot, 128> gActions{};
 bool gComboLatched = false;
 JavaVM* gJavaVm = nullptr;
 std::atomic<bool> gInstanceSeen{false};
+std::atomic<XrSessionState> gSessionState{XR_SESSION_STATE_UNKNOWN};
 bool gCounterHasImage = false;
 bool gPanelHasImage = false;
 std::atomic<GraphicsApi> gGraphicsApi{GraphicsApi::Unknown};
 XrInstance gInstance = XR_NULL_HANDLE;
-XrSession gSession = XR_NULL_HANDLE;
+std::atomic<XrSession> gSession{XR_NULL_HANDLE};
 XrSwapchain gCounterSwapchain = XR_NULL_HANDLE;
 XrSwapchain gPanelSwapchain = XR_NULL_HANDLE;
 XrSpace gViewSpace = XR_NULL_HANDLE;
@@ -89,6 +90,8 @@ uint64_t gPanelLastDrawNs = 0;
 bool gCounterReady = false;
 bool gPanelReady = false;
 bool gLayerLimitReported = false;
+bool gFirstFrameReported = false;
+bool gDrawFailureReported = false;
 
 PFN_xrGetInstanceProcAddr gOriginalGipa = nullptr;
 PFN_xrCreateInstance gOriginalCreateInstance = nullptr;
@@ -96,6 +99,7 @@ PFN_xrDestroyInstance gOriginalDestroyInstance = nullptr;
 PFN_xrCreateSession gOriginalCreateSession = nullptr;
 PFN_xrDestroySession gOriginalDestroySession = nullptr;
 PFN_xrEndFrame gOriginalEndFrame = nullptr;
+PFN_xrPollEvent gOriginalPollEvent = nullptr;
 PFN_xrCreateAction gOriginalCreateAction = nullptr;
 PFN_xrDestroyAction gOriginalDestroyAction = nullptr;
 PFN_xrSuggestInteractionProfileBindings gOriginalSuggestBindings = nullptr;
@@ -115,6 +119,7 @@ XrResult XRAPI_CALL hook_destroy_instance(XrInstance);
 XrResult XRAPI_CALL hook_create_session(XrInstance, const XrSessionCreateInfo*, XrSession*);
 XrResult XRAPI_CALL hook_destroy_session(XrSession);
 XrResult XRAPI_CALL hook_end_frame(XrSession, const XrFrameEndInfo*);
+XrResult XRAPI_CALL hook_poll_event(XrInstance, XrEventDataBuffer*);
 XrResult XRAPI_CALL hook_create_action(XrActionSet, const XrActionCreateInfo*, XrAction*);
 XrResult XRAPI_CALL hook_destroy_action(XrAction);
 XrResult XRAPI_CALL hook_suggest_bindings(XrInstance, const XrInteractionProfileSuggestedBinding*);
@@ -137,6 +142,16 @@ void save_vm(const XrInstanceCreateInfo* info) {
         if (node->type == XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR) {
             gJavaVm = static_cast<JavaVM*>(
                 reinterpret_cast<const XrInstanceCreateInfoAndroidKHR*>(node)->applicationVM);
+        }
+    }
+    if (!gJavaVm) {
+        using GetCreatedVms = jint (*)(JavaVM**, jsize, jsize*);
+        auto getCreatedVms = reinterpret_cast<GetCreatedVms>(
+            dlsym(RTLD_DEFAULT, "JNI_GetCreatedJavaVMs"));
+        if (getCreatedVms) {
+            JavaVM* vm = nullptr;
+            jsize count = 0;
+            if (getCreatedVms(&vm, 1, &count) == JNI_OK && count > 0) gJavaVm = vm;
         }
     }
 }
@@ -352,6 +367,8 @@ bool draw_overlay_if_due(char* failure, size_t failureSize) {
         if (gUseGles) result = draw_gles(gGlesCounter, false, failure, failureSize);
         else if (!draw_surface(gCounterWindow, false, failure, failureSize)) result = GlesDrawResult::Failed;
         if (result == GlesDrawResult::Failed) {
+            gLastDrawNs = now;
+            gCounterHasImage = false;
             char counterFailure[128];
             std::snprintf(counterFailure, sizeof(counterFailure), "%s", failure);
             std::snprintf(failure, failureSize, "FPS counter: %.120s", counterFailure);
@@ -453,6 +470,16 @@ void destroy_overlay_resources() {
 bool create_surface_swapchain(XrSession session, uint32_t width, uint32_t height,
                               XrSwapchain* swapchain, ANativeWindow** window,
                               const char* label) {
+    JNIEnv* env = nullptr;
+    const jint envResult = gJavaVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    bool attached = false;
+    if (envResult == JNI_EDETACHED) {
+        attached = gJavaVm->AttachCurrentThread(&env, nullptr) == JNI_OK;
+    }
+    if (!env) {
+        report("CANNOT RUN: could not attach to Java VM for %s surface", label);
+        return false;
+    }
     XrSwapchainCreateInfo swapchainInfo{};
     swapchainInfo.type = XR_TYPE_SWAPCHAIN_CREATE_INFO;
     swapchainInfo.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
@@ -464,16 +491,16 @@ bool create_surface_swapchain(XrSession session, uint32_t width, uint32_t height
     if (XR_FAILED(result) || !surface) {
         if (XR_SUCCEEDED(result)) result = XR_ERROR_RUNTIME_FAILURE;
         report("CANNOT RUN: %s surface creation failed, XrResult=%d", label, result);
+        if (*swapchain != XR_NULL_HANDLE && gDestroySwapchain) {
+            const XrResult destroyResult = gDestroySwapchain(*swapchain);
+            if (XR_FAILED(destroyResult)) log_xr("xrDestroySwapchain(surface setup)", destroyResult);
+            *swapchain = XR_NULL_HANDLE;
+        }
+        if (attached) gJavaVm->DetachCurrentThread();
         return false;
     }
-    JNIEnv* env = nullptr;
-    bool attached = false;
-    if (gJavaVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-        attached = gJavaVm->AttachCurrentThread(&env, nullptr) == JNI_OK;
-        if (!attached) env = nullptr;
-    }
     // The runtime owns the returned reference, so it is not deleted here.
-    if (env) *window = ANativeWindow_fromSurface(env, surface);
+    *window = ANativeWindow_fromSurface(env, surface);
     if (attached) gJavaVm->DetachCurrentThread();
     if (!*window ||
         ANativeWindow_setBuffersGeometry(*window, static_cast<int32_t>(width),
@@ -511,7 +538,23 @@ void create_overlay_resources(XrSession session) {
         return;
     }
     char fallback[160] = {};
-    if (api == GraphicsApi::OpenGLES && gConfig.renderer != Renderer::Surface) {
+    const bool surfaceAvailable = gSurfaceExtensionEnabled.load() &&
+                                  gCreateAndroidSurfaceSwapchain && gJavaVm;
+    if (gConfig.renderer != Renderer::Gles && surfaceAvailable) {
+        if (create_surface_swapchain(session, kCounterWidth, kCounterHeight,
+                                     &gCounterSwapchain, &gCounterWindow, "counter")) {
+            gCounterReady = true;
+            gPanelReady = create_surface_swapchain(session, kPanelWidth, kPanelHeight,
+                                                   &gPanelSwapchain, &gPanelWindow, "status");
+            report("Renderer: Android surface");
+        } else {
+            std::snprintf(fallback, sizeof(fallback), "Android surface setup failed");
+        }
+    } else if (gConfig.renderer != Renderer::Gles) {
+        std::snprintf(fallback, sizeof(fallback), "Android surface extension or Java VM unavailable");
+    }
+    if (!gCounterReady && api == GraphicsApi::OpenGLES &&
+        gConfig.renderer != Renderer::Surface) {
         const bool ok = gGlesRenderer.init(session, gGlesBinding, gGlesXr, fallback, sizeof(fallback)) &&
             gGlesRenderer.create_surface(gGlesCounter, kCounterWidth, kCounterHeight,
                                          fallback, sizeof(fallback)) &&
@@ -534,18 +577,9 @@ void create_overlay_resources(XrSession session) {
             }
         }
     }
-    if (!gUseGles) {
-        if (!gSurfaceExtensionEnabled.load() || !gCreateAndroidSurfaceSwapchain || !gJavaVm) {
-            report("CANNOT RUN: surface renderer unavailable%s%s", fallback[0] ? "; " : "", fallback);
-            return;
-        }
-        if (fallback[0]) report("Renderer: surface (fallback: %s)", fallback);
-        else report("Renderer: surface");
-        if (!create_surface_swapchain(session, kCounterWidth, kCounterHeight,
-                                      &gCounterSwapchain, &gCounterWindow, "counter")) return;
-        gCounterReady = true;
-        gPanelReady = create_surface_swapchain(session, kPanelWidth, kPanelHeight,
-                                              &gPanelSwapchain, &gPanelWindow, "status");
+    if (!gCounterReady) {
+        report("CANNOT RUN: overlay renderer unavailable%s%s", fallback[0] ? "; " : "", fallback);
+        return;
     }
     XrReferenceSpaceCreateInfo spaceInfo{};
     spaceInfo.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO;
@@ -753,12 +787,15 @@ XrResult XRAPI_CALL hook_create_session(XrInstance instance,
         log_xr("xrCreateSession", result);
         return result;
     }
-    gSession = *session;
+    gSessionState.store(XR_SESSION_STATE_UNKNOWN, std::memory_order_relaxed);
+    gSession.store(*session, std::memory_order_relaxed);
     gFrameStats.reset();
     gPreviousDisplayTime = 0;
     gLastDrawNs = 0;
     gPanelLastDrawNs = 0;
     gLayerLimitReported = false;
+    gFirstFrameReported = false;
+    gDrawFailureReported = false;
     set_graphics_api(createInfo);
     destroy_overlay_resources();
     create_overlay_resources(*session);
@@ -781,9 +818,24 @@ XrResult XRAPI_CALL hook_destroy_session(XrSession session) {
     return result;
 }
 
+XrResult XRAPI_CALL hook_poll_event(XrInstance instance, XrEventDataBuffer* event) {
+    const XrResult result = gOriginalPollEvent(instance, event);
+    if (result == XR_SUCCESS && event && event->type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
+        const auto* change = reinterpret_cast<const XrEventDataSessionStateChanged*>(event);
+        if (change->session == gSession) {
+            gSessionState.store(change->state, std::memory_order_relaxed);
+            LOGI("OpenXR session state: %d", static_cast<int>(change->state));
+        }
+    }
+    return result;
+}
+
 XrResult XRAPI_CALL hook_end_frame(XrSession session, const XrFrameEndInfo* endInfo) {
     if (!endInfo || !gOriginalEndFrame) return XR_ERROR_VALIDATION_FAILURE;
     if (session != gSession) return gOriginalEndFrame(session, endInfo);
+    const XrSessionState state = gSessionState.load(std::memory_order_relaxed);
+    if (state != XR_SESSION_STATE_VISIBLE && state != XR_SESSION_STATE_FOCUSED)
+        return gOriginalEndFrame(session, endInfo);
     toggle_from_actions();
     if (endInfo->displayTime > 0 && gPreviousDisplayTime > 0 &&
         endInfo->displayTime > gPreviousDisplayTime) {
@@ -794,9 +846,16 @@ XrResult XRAPI_CALL hook_end_frame(XrSession session, const XrFrameEndInfo* endI
     gPreviousDisplayTime = endInfo->displayTime;
     char drawFailure[160] = {};
     if (!draw_overlay_if_due(drawFailure, sizeof(drawFailure))) {
-        gCounterReady = false;
-        gPanelReady = false;
-        report("STOPPED: could not draw overlay: %s", drawFailure);
+        if (!gDrawFailureReported) {
+            report("ERROR: overlay draw failed; retrying: %s", drawFailure);
+            gDrawFailureReported = true;
+        }
+        return gOriginalEndFrame(session, endInfo);
+    }
+    if (gDrawFailureReported && gCounterHasImage) {
+        LOGI("Overlay drawing recovered");
+        if (gPanelReady) clear_overlay_error();
+        gDrawFailureReported = false;
     }
     const bool panelVisible = gVisible.load(std::memory_order_relaxed) &&
                               gPanelReady && gPanelHasImage;
@@ -862,6 +921,10 @@ XrResult XRAPI_CALL hook_end_frame(XrSession session, const XrFrameEndInfo* endI
         return gOriginalEndFrame(session, endInfo);
     }
     if (XR_FAILED(result)) log_xr("xrEndFrame", result);
+    else if (!gFirstFrameReported) {
+        LOGI("Overlay quad layers submitted successfully");
+        gFirstFrameReported = true;
+    }
     return result;
 }
 
@@ -880,6 +943,7 @@ XrResult XRAPI_CALL hook_gipa(XrInstance instance, const char* name,
     WRAP_XR(xrCreateSession, hook_create_session, gOriginalCreateSession)
     WRAP_XR(xrDestroySession, hook_destroy_session, gOriginalDestroySession)
     WRAP_XR(xrEndFrame, hook_end_frame, gOriginalEndFrame)
+    WRAP_XR(xrPollEvent, hook_poll_event, gOriginalPollEvent)
     WRAP_XR(xrCreateAction, hook_create_action, gOriginalCreateAction)
     WRAP_XR(xrDestroyAction, hook_destroy_action, gOriginalDestroyAction)
     WRAP_XR(xrSuggestInteractionProfileBindings, hook_suggest_bindings,
@@ -934,6 +998,7 @@ bool install_gipa_hook(void* handle) {
         HOOK_CORE_EXPORT(xrCreateSession, hook_create_session, gOriginalCreateSession);
         HOOK_CORE_EXPORT(xrDestroySession, hook_destroy_session, gOriginalDestroySession);
         HOOK_CORE_EXPORT(xrEndFrame, hook_end_frame, gOriginalEndFrame);
+        HOOK_CORE_EXPORT(xrPollEvent, hook_poll_event, gOriginalPollEvent);
         HOOK_CORE_EXPORT(xrCreateAction, hook_create_action, gOriginalCreateAction);
         HOOK_CORE_EXPORT(xrDestroyAction, hook_destroy_action, gOriginalDestroyAction);
         HOOK_CORE_EXPORT(xrSuggestInteractionProfileBindings, hook_suggest_bindings,

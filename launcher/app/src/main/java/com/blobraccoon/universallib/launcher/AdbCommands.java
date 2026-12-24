@@ -28,6 +28,12 @@ final class AdbCommands {
         return command + "\nrc=$?\nprintf '\\n" + marker + "%s\\n' \"$rc\"\n";
     }
 
+    static String overlayStatus(String packageName) {
+        return "set -- $(pidof " + quote(packageName) + ")\n"
+                + "if [ \"$#\" -eq 0 ]; then echo 'Game process is not running.'; "
+                + "else logcat -d -t 200 --pid=\"$1\" -s UniversalLIB:V; fi";
+    }
+
     private static String quote(String text) {
         return "'" + text.replace("'", "'\\''") + "'";
     }

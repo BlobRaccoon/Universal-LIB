@@ -13,6 +13,19 @@ rpc.exports = {
                  Memory.allocUtf8String(parameters.renderer), 1) !== 0)
         throw new Error('Could not select overlay renderer');
       const library = Module.load(parameters.library);
+      const hook = new NativeFunction(library.getExportByName('ulib_hook_gipa'),
+                                      'void', ['pointer']);
+      let done = false;
+      Process.attachModuleObserver({
+        onAdded(module) {
+          if (done || module.name !== 'libopenxr_loader.so') return;
+          const target = module.findExportByName('xrGetInstanceProcAddr');
+          if (target) {
+            done = true;
+            hook(target);
+          }
+        }
+      });
       console.log('Universal LIB loaded: ' + library.path);
     } catch (error) {
       console.error('Universal LIB load failed: ' + error);

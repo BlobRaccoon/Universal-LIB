@@ -55,6 +55,7 @@ std::atomic<bool> gVisible{true};
 std::atomic<bool> gSurfaceExtensionEnabled{false};
 std::atomic<bool> gGipaHooked{false};
 std::atomic<bool> gCoreExportsHooked{false};
+std::mutex gGipaHookMutex;
 std::mutex gActionMutex;
 std::array<ActionSlot, 128> gActions{};
 bool gComboLatched = false;
@@ -529,6 +530,8 @@ void create_overlay_resources(XrSession session) {
         return;
     }
     const GraphicsApi api = gGraphicsApi.load(std::memory_order_relaxed);
+    if (api == GraphicsApi::Vulkan)
+        report("Vulkan sessions require the Android surface renderer; no Vulkan renderer is implemented");
     if (gConfig.renderer == Renderer::Vulkan) {
         report("CANNOT RUN: Vulkan binding renderer is not implemented");
         return;
@@ -923,6 +926,7 @@ XrResult XRAPI_CALL hook_end_frame(XrSession session, const XrFrameEndInfo* endI
     if (XR_FAILED(result)) log_xr("xrEndFrame", result);
     else if (!gFirstFrameReported) {
         LOGI("Overlay quad layers submitted successfully");
+        report("Overlay quad layers submitted successfully; headset visibility is unverified");
         gFirstFrameReported = true;
     }
     return result;
@@ -955,23 +959,25 @@ XrResult XRAPI_CALL hook_gipa(XrInstance instance, const char* name,
     return result;
 }
 
-bool install_gipa_hook(void* handle) {
-    if (!gGipaHooked.load(std::memory_order_acquire)) {
-        void* target = handle ? dlsym(handle, "xrGetInstanceProcAddr")
-                              : dlsym(RTLD_DEFAULT, "xrGetInstanceProcAddr");
-        if (!target) return false;
-        bool expected = false;
-        if (gGipaHooked.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
-            const int status = DobbyHook(target, reinterpret_cast<void*>(hook_gipa),
-                                         reinterpret_cast<void**>(&gOriginalGipa));
-            if (status != 0) {
-                gGipaHooked.store(false, std::memory_order_release);
-                report("CANNOT RUN: hooking OpenXR failed (%d)", status);
-                return false;
-            }
-            report("Hooked xrGetInstanceProcAddr");
-        }
+bool install_gipa_target(void* target) {
+    std::lock_guard<std::mutex> lock(gGipaHookMutex);
+    if (gGipaHooked.load(std::memory_order_acquire)) return true;
+    if (!target) return false;
+    const int status = DobbyHook(target, reinterpret_cast<void*>(hook_gipa),
+                                 reinterpret_cast<void**>(&gOriginalGipa));
+    if (status != 0) {
+        report("CANNOT RUN: hooking OpenXR failed (%d)", status);
+        return false;
     }
+    gGipaHooked.store(true, std::memory_order_release);
+    report("Hooked xrGetInstanceProcAddr");
+    return true;
+}
+
+bool install_gipa_hook(void* handle) {
+    void* target = handle ? dlsym(handle, "xrGetInstanceProcAddr")
+                          : dlsym(RTLD_DEFAULT, "xrGetInstanceProcAddr");
+    if (!install_gipa_target(target)) return false;
 
     bool expected = false;
     if (gCoreExportsHooked.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
@@ -1023,13 +1029,13 @@ bool try_hook() {
 }
 
 void* watch(void*) {
-    bool hooked = gGipaHooked.load();
+    bool hooked = try_hook();
     for (uint32_t i = 0; i < 3000 && !hooked; ++i) {
         usleep(100000);
         hooked = try_hook();
     }
     if (!hooked) {
-        report("CANNOT RUN: no libopenxr_loader.so. The game likely uses VrApi or a built-in loader");
+        report("CANNOT RUN: no libopenxr_loader.so found; VrApi is not implemented");
         return nullptr;
     }
     sleep(60);
@@ -1043,6 +1049,7 @@ void* watch(void*) {
 
 void start_openxr_hooks() {
     report("Universal LIB 1.1.0 loaded");
+    report("Compatibility: VrApi is not implemented; Vulkan requires Android surface");
     load_config(data_dir(), gConfig);
     if (gConfig.backend == Backend::VrApi) {
         report("CANNOT RUN: VrApi backend is not implemented");
@@ -1051,4 +1058,8 @@ void start_openxr_hooks() {
     try_hook();
     pthread_t worker{};
     if (pthread_create(&worker, nullptr, watch, nullptr) == 0) pthread_detach(worker);
+}
+
+extern "C" __attribute__((visibility("default"))) void ulib_hook_gipa(void* target) {
+    install_gipa_target(target);
 }

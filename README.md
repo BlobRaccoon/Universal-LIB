@@ -13,7 +13,7 @@ inside its process, without QuestPatcher or modifying the game's files.
 
 1. Download `Universal-LIB-Launcher.apk` from the
    [experimental launcher release](https://github.com/BlobRaccoon/Universal-LIB/releases/tag/launcher-v0.1.0).
-   The release tag is `launcher-v0.1.0`, but its APK has been updated to 0.2.0.
+   The release tag is `launcher-v0.1.0`; its APK version is noted on the release.
 2. Sideload the APK onto your Quest. It appears as **Universal LIB Launcher**
    in your installed apps.
 3. Open it, select a permitted game, and choose **Launch with FPS overlay**.
@@ -38,11 +38,9 @@ injection timing may still prevent it from running or loading the library.
 No anti-cheat bypass or concealment is provided. Do not use the launcher where
 modding is prohibited.
 
-The **Tools** tab opens installed Tiramisu, SukiSU Nova, KernelSU and
-QuestPatcher-named Android apps when they can be found; unavailable apps are
-dimmed. The official QuestPatcher is a desktop program, so it cannot be opened
-directly on the headset. App visibility and custom package names can affect
-detection.
+The **Tools** tab opens installed Tiramisu and SukiSU Nova apps when they can
+be found; unavailable apps are dimmed. App visibility and custom package names
+can affect detection.
 
 ## Overlay
 

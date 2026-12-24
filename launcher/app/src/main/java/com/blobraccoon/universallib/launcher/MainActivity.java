@@ -6,11 +6,13 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -40,6 +42,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class MainActivity extends Activity {
     private static final int BACKGROUND = Color.rgb(20, 16, 12);
     private static final int CARD = Color.rgb(37, 29, 20);
+    private static final int CARD_HIGH = Color.rgb(53, 42, 30);
+    private static final int OUTLINE = Color.rgb(83, 66, 48);
     private static final int ACCENT = Color.rgb(236, 194, 145);
     private static final int TEXT = Color.rgb(247, 239, 228);
     private static final int MUTED = Color.rgb(214, 204, 190);
@@ -74,25 +78,34 @@ public final class MainActivity extends Activity {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setBackgroundColor(BACKGROUND);
-        layout.setPadding(dp(20), dp(16), dp(20), dp(16));
+        layout.setPadding(dp(24), dp(20), dp(24), dp(20));
 
-        TextView title = text("UNIVERSAL LIB", 24, ACCENT);
+        TextView title = text("UNIVERSAL LIB", 26, ACCENT);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         layout.addView(title);
 
         TextView subtitle = text("QUEST LAUNCHER  /  EXPERIMENTAL", 12, MUTED);
+        subtitle.setPadding(0, dp(2), 0, dp(12));
         layout.addView(subtitle);
 
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         homeTab = button("Launcher", false);
         toolsTab = button("Tools", false);
-        tabs.addView(homeTab, new LinearLayout.LayoutParams(0, dp(52), 1));
-        tabs.addView(toolsTab, new LinearLayout.LayoutParams(0, dp(52), 1));
+        LinearLayout.LayoutParams firstTab = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        firstTab.setMargins(0, 0, dp(6), 0);
+        LinearLayout.LayoutParams secondTab = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        secondTab.setMargins(dp(6), 0, 0, 0);
+        tabs.addView(homeTab, firstTab);
+        tabs.addView(toolsTab, secondTab);
         layout.addView(tabs);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setPadding(0, dp(16), 0, 0);
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(content);
@@ -101,39 +114,50 @@ public final class MainActivity extends Activity {
 
         homePanel = panel();
         content.addView(homePanel);
-        homePanel.addView(text("Game overlay", 20, TEXT));
+        TextView section = text("Game overlay", 22, TEXT);
+        section.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        homePanel.addView(section);
         TextView warning = text("Experimental: the overlay has crashed games before. "
                 + "Use only with games that allow mods. Root is required.", 14, MUTED);
-        warning.setPadding(0, dp(8), 0, dp(12));
+        warning.setPadding(0, dp(8), 0, dp(20));
         homePanel.addView(warning);
 
+        TextView chooseLabel = text("SELECT A GAME", 12, ACCENT);
+        chooseLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        homePanel.addView(chooseLabel);
         selector = new Spinner(this);
-        homePanel.addView(selector);
+        selector.setBackground(rounded(BACKGROUND));
+        selector.setPadding(dp(14), dp(4), dp(14), dp(4));
+        selector.setMinimumHeight(dp(56));
+        addSpaced(homePanel, selector, 8);
         populateGames();
 
         launchButton = button("Launch with FPS overlay", true);
         launchButton.setEnabled(!games.isEmpty());
         launchButton.setOnClickListener(v -> confirmLaunch());
-        homePanel.addView(launchButton);
+        addSpaced(homePanel, launchButton, 16);
 
         stopButton = button("Stop launched game", false);
         stopButton.setEnabled(false);
         stopButton.setOnClickListener(v -> stopGame());
-        homePanel.addView(stopButton);
+        addSpaced(homePanel, stopButton, 10);
 
         Button copyButton = button("Copy launcher status", false);
         copyButton.setOnClickListener(v -> {
             ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             clipboard.setPrimaryClip(ClipData.newPlainText("Universal LIB status", status.getText()));
         });
-        homePanel.addView(copyButton);
+        addSpaced(homePanel, copyButton, 10);
 
+        TextView statusHeading = text("LAUNCHER STATUS", 12, ACCENT);
+        statusHeading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        addSpaced(homePanel, statusHeading, 22);
         status = text("", 14, MUTED);
-        status.setPadding(dp(12), dp(12), dp(12), dp(12));
+        status.setPadding(dp(16), dp(16), dp(16), dp(16));
         status.setBackground(rounded(BACKGROUND));
         status.setText(games.isEmpty() ? "No launchable games or apps found." : "Choose a game.");
         status.setTextIsSelectable(true);
-        homePanel.addView(status);
+        addSpaced(homePanel, status, 8);
 
         toolsPanel = panel();
         content.addView(toolsPanel);
@@ -162,6 +186,13 @@ public final class MainActivity extends Activity {
         return shape;
     }
 
+    private void addSpaced(LinearLayout parent, View child, int topMargin) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(topMargin);
+        parent.addView(child, params);
+    }
+
     private TextView text(String value, int size, int color) {
         TextView view = new TextView(this);
         view.setText(value);
@@ -174,16 +205,25 @@ public final class MainActivity extends Activity {
         Button button = new Button(this);
         button.setText(label);
         button.setAllCaps(false);
-        button.setTextColor(primary ? BACKGROUND : TEXT);
-        button.setBackground(rounded(primary ? ACCENT : CARD));
-        button.setMinHeight(dp(48));
+        button.setTextSize(15);
+        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        int normalColor = primary ? BACKGROUND : TEXT;
+        button.setTextColor(new ColorStateList(
+                new int[][]{new int[]{-android.R.attr.state_enabled}, new int[]{}},
+                new int[]{MUTED, normalColor}));
+        GradientDrawable background = rounded(primary ? ACCENT : CARD_HIGH);
+        if (!primary) background.setStroke(dp(1), OUTLINE);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(Color.argb(45, 255, 255, 255)),
+                background, null));
+        button.setPadding(dp(18), dp(12), dp(18), dp(12));
+        button.setMinHeight(dp(56));
         return button;
     }
 
     private LinearLayout panel() {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(16), dp(16), dp(16), dp(16));
+        panel.setPadding(dp(24), dp(24), dp(24), dp(24));
         panel.setBackground(rounded(CARD));
         return panel;
     }
@@ -193,11 +233,15 @@ public final class MainActivity extends Activity {
         toolsPanel.setVisibility(tools ? View.VISIBLE : View.GONE);
         homeTab.setTextColor(tools ? MUTED : ACCENT);
         toolsTab.setTextColor(tools ? ACCENT : MUTED);
+        homeTab.setAlpha(tools ? 0.7f : 1f);
+        toolsTab.setAlpha(tools ? 1f : 0.7f);
     }
 
     private void refreshTools() {
         toolsPanel.removeAllViews();
-        toolsPanel.addView(text("Tools", 20, TEXT));
+        TextView heading = text("Companion tools", 22, TEXT);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        toolsPanel.addView(heading);
         TextView description = text("Open an installed companion app. Unavailable apps are dimmed.",
                 14, MUTED);
         description.setPadding(0, dp(8), 0, dp(12));
@@ -205,18 +249,13 @@ public final class MainActivity extends Activity {
         addTool("Tiramisu", new String[]{"tir.am.isu"}, new String[]{"tiramisu"});
         addTool("SukiSU Nova", new String[]{"com.sukisu.nova", "com.sukisu.nova.pr"},
                 new String[]{"sukisu", "sukisu nova"});
-        addTool("KernelSU", new String[]{"me.weishu.kernelsu"}, new String[]{"kernelsu"});
-        addTool("QuestPatcher", new String[]{}, new String[]{"questpatcher", "quest patcher"});
-        TextView note = text("Official QuestPatcher runs on a computer, not on Quest.", 13, MUTED);
-        note.setPadding(0, dp(12), 0, 0);
-        toolsPanel.addView(note);
     }
 
     private void addTool(String label, String[] packages, String[] labels) {
         Intent intent = findTool(packages, labels);
         Button tool = button(label + (intent == null ? "  ·  Not found" : "  ·  Open"), false);
         tool.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        tool.setPadding(dp(16), 0, dp(16), 0);
+        tool.setPadding(dp(18), dp(12), dp(18), dp(12));
         tool.setEnabled(intent != null);
         tool.setAlpha(intent == null ? 0.4f : 1f);
         if (intent != null) {
@@ -230,7 +269,7 @@ public final class MainActivity extends Activity {
                 }
             });
         }
-        toolsPanel.addView(tool);
+        addSpaced(toolsPanel, tool, 10);
     }
 
     private Intent findTool(String[] packages, String[] labels) {
@@ -272,8 +311,25 @@ public final class MainActivity extends Activity {
         }
         games.addAll(found.values());
         Collections.sort(games, Comparator.comparing(game -> game.label.toLowerCase(java.util.Locale.ROOT)));
-        ArrayAdapter<Game> adapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item, games);
+        ArrayAdapter<Game> adapter = new ArrayAdapter<Game>(this,
+                android.R.layout.simple_spinner_item, games) {
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                TextView view = (TextView) super.getView(position, convertView, parent);
+                view.setTextColor(TEXT);
+                view.setTextSize(15);
+                view.setSingleLine(true);
+                view.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                return view;
+            }
+
+            @Override public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                TextView view = (TextView) super.getDropDownView(position, convertView, parent);
+                view.setTextColor(TEXT);
+                view.setBackgroundColor(CARD_HIGH);
+                view.setPadding(dp(16), dp(14), dp(16), dp(14));
+                return view;
+            }
+        };
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         selector.setAdapter(adapter);
     }

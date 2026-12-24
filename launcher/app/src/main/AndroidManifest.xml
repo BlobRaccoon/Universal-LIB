@@ -3,7 +3,6 @@
         <package android:name="tir.am.isu" />
         <package android:name="com.sukisu.nova" />
         <package android:name="com.sukisu.nova.pr" />
-        <package android:name="me.weishu.kernelsu" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -21,6 +20,12 @@
             android:name=".MainActivity"
             android:exported="true"
             android:resizeableActivity="true">
+            <layout
+                android:defaultWidth="1024dp"
+                android:defaultHeight="640dp"
+                android:minWidth="800dp"
+                android:minHeight="500dp"
+                android:gravity="center" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

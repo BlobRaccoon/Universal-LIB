@@ -1,5 +1,9 @@
 # Universal LIB
 
+> A separate, untested [OpenXR auto-clicker layer prototype](prototype/autoclicker/README.md)
+> is under development. The launcher and downloads below are the older FPS
+> overlay project, not the auto-clicker.
+
 Universal LIB is an **experimental Quest FPS overlay** and rooted Android
 launcher. The launcher tries to start a selected game with an overlay inside
 its process, without QuestPatcher or modifying the game's files.

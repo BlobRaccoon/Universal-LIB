@@ -53,6 +53,7 @@ struct ActionSlot {
 Config gConfig;
 std::atomic<bool> gVisible{true};
 std::atomic<bool> gSurfaceExtensionEnabled{false};
+std::atomic<bool> gOpenXrEnabled{false};
 std::atomic<bool> gGipaHooked{false};
 std::atomic<bool> gCoreExportsHooked{false};
 std::mutex gGipaHookMutex;
@@ -1055,11 +1056,12 @@ void start_openxr_hooks() {
         report("CANNOT RUN: VrApi backend is not implemented");
         return;
     }
+    gOpenXrEnabled.store(true, std::memory_order_release);
     try_hook();
     pthread_t worker{};
     if (pthread_create(&worker, nullptr, watch, nullptr) == 0) pthread_detach(worker);
 }
 
 extern "C" __attribute__((visibility("default"))) void ulib_hook_gipa(void* target) {
-    install_gipa_target(target);
+    if (gOpenXrEnabled.load(std::memory_order_acquire)) install_gipa_target(target);
 }

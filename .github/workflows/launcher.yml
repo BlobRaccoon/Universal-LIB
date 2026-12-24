@@ -20,6 +20,13 @@ jobs:
           java-version: '17'
       - name: Test loader error reporting
         run: node launcher/tests/load_overlay.test.js
+      - name: Test and bundle Unity overlay
+        run: |
+          npm ci --prefix launcher/unity-overlay --ignore-scripts --no-audit --no-fund
+          node launcher/tests/unity_overlay.test.mjs
+          node launcher/tests/unity_loader.test.cjs
+          npm run build --prefix launcher/unity-overlay
+          cp launcher/unity-overlay/node_modules/frida-il2cpp-bridge/LICENSE launcher/app/build/generated/overlay/IL2CPP-BRIDGE-LICENSE.txt
       - name: Test wireless ADB command handling
         run: |
           mkdir -p "$RUNNER_TEMP/adb-test"
@@ -68,7 +75,8 @@ jobs:
         run: |
           gradle -p launcher --no-daemon assembleDebug
           cp launcher/app/build/outputs/apk/debug/app-debug.apk launcher/app/build/outputs/apk/debug/Universal-LIB-Launcher.apk
-          unzip -l launcher/app/build/outputs/apk/debug/Universal-LIB-Launcher.apk | grep -E '(assets/(frida-inject|FRIDA-COPYING.txt|FRIDA-LGPL-2.0.txt|load_overlay.js)|lib/arm64-v8a/libuniversal_lib.so)$'
+          unzip -l launcher/app/build/outputs/apk/debug/Universal-LIB-Launcher.apk | grep -E '(assets/(frida-inject|FRIDA-COPYING.txt|FRIDA-LGPL-2.0.txt|IL2CPP-BRIDGE-LICENSE.txt|load_overlay.js|unity_overlay.js)|lib/arm64-v8a/libuniversal_lib.so)$'
+          unzip -l launcher/app/build/outputs/apk/debug/Universal-LIB-Launcher.apk | grep -q 'assets/unity_overlay.js$'
           unzip -l launcher/app/build/outputs/apk/debug/Universal-LIB-Launcher.apk | grep -q 'lib/arm64-v8a/libuniversal_lib.so$'
       - uses: actions/upload-artifact@v4
         with:

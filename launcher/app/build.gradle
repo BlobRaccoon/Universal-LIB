@@ -4,7 +4,8 @@ plugins {
 
 tasks.named('preBuild') {
     doFirst {
-        ['frida-inject', 'FRIDA-COPYING.txt', 'FRIDA-LGPL-2.0.txt'].each { name ->
+        ['frida-inject', 'FRIDA-COPYING.txt', 'FRIDA-LGPL-2.0.txt',
+         'unity_overlay.js', 'IL2CPP-BRIDGE-LICENSE.txt'].each { name ->
             if (!file("$buildDir/generated/overlay/$name").isFile()) {
                 throw new GradleException("Missing launcher asset $name; see README build instructions.")
             }
@@ -23,7 +24,7 @@ android {
         applicationId 'com.blobraccoon.universallib.launcher'
         minSdk 26
         targetSdk 35
-        versionCode 12
+        versionCode 13
         versionName '0.1.0'
         ndk {
             abiFilters 'arm64-v8a'

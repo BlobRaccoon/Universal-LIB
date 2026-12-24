@@ -3,3 +3,4 @@
 /launcher/.gradle/
 /launcher/**/build/
 /launcher/local.properties
+/launcher/unity-overlay/node_modules/

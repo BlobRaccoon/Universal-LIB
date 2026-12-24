@@ -1,0 +1,15 @@
+{
+  "name": "universal-lib-unity-overlay",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild unity-overlay.js --bundle --format=iife --target=es2020 --outfile=../app/build/generated/overlay/unity_overlay.js"
+  },
+  "dependencies": {
+    "frida-il2cpp-bridge": "0.14.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

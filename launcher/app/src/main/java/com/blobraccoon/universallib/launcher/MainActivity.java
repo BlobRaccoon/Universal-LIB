@@ -197,6 +197,7 @@ public final class MainActivity extends Activity {
         overlayMethod = new Spinner(this);
         ArrayAdapter<String> methods = new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_item, new String[]{
+                "Unity UI (IL2CPP games)",
                 "Automatic (surface, then GLES)",
                 "Android surface (OpenXR)",
                 "OpenGL ES (OpenXR games only)"
@@ -205,7 +206,8 @@ public final class MainActivity extends Activity {
         overlayMethod.setAdapter(methods);
         overlayMethod.setMinimumHeight(dp(56));
         addSpaced(homePanel, overlayMethod, 8);
-        TextView methodHelp = text("GLES only works with OpenGL ES games.", 14, MUTED);
+        TextView methodHelp = text("Unity UI needs a compatible IL2CPP game. "
+                + "GLES only works with OpenGL ES games.", 14, MUTED);
         addSpaced(homePanel, methodHelp, 8);
 
         launchButton = button("Launch selected game");
@@ -519,7 +521,8 @@ public final class MainActivity extends Activity {
                         + "The ADB shell must have root access.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Launch", (dialog, which) ->
-                        launch(game, method == 1 ? "surface" : method == 2 ? "gles" : "auto"))
+                        launch(game, method == 0 ? "unity" : method == 2 ? "surface"
+                                : method == 3 ? "gles" : "auto"))
                 .show();
     }
 
@@ -555,8 +558,10 @@ public final class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 File library = new File(getApplicationInfo().nativeLibraryDir, "libuniversal_lib.so");
-                if (!library.isFile()) throw new IOException("Installed overlay library is missing.");
-                File script = copyAsset("load_overlay.js");
+                boolean unity = renderer.equals("unity");
+                if (!unity && !library.isFile())
+                    throw new IOException("Installed overlay library is missing.");
+                File script = copyAsset(unity ? "unity_overlay.js" : "load_overlay.js");
                 File injector = copyAsset("frida-inject");
                 String command =
                         "set -eu\n" + ROOT_CHECK
@@ -579,17 +584,18 @@ public final class MainActivity extends Activity {
                 WirelessAdb.Result result = adb.executeRoot(command);
                 String message = result.output;
                 int exit = result.exitCode;
-                boolean loaded = exit == 0 && message.contains("Universal LIB loaded:");
+                boolean loaded = exit == 0 && message.contains(unity
+                        ? "Universal LIB Unity script started" : "Universal LIB loaded:");
                 boolean attempted = message.contains("Universal LIB: starting injector");
                 runOnUiThread(() -> {
                     launchedPackage = attempted ? game.packageName : null;
-                    status.setText((loaded ? "Overlay load reported. Check the game; rendering is unverified.\n"
+                    status.setText((loaded ? "Overlay started. Check the game; rendering is unverified.\n"
                             : "Launch or overlay loading was not confirmed. Exit " + exit
                             + ". The game may still be running; use Stop if needed.\n")
                             + message);
                     stopButton.setEnabled(launchedPackage != null);
                 });
-                if (loaded) collectOverlayStatus(game.packageName);
+                if (loaded) collectOverlayStatus(game.packageName, unity ? 25000 : 10000);
             } catch (IOException | InterruptedException error) {
                 if (error instanceof InterruptedException) Thread.currentThread().interrupt();
                 runOnUiThread(() -> status.setText("ERROR: " + error.getMessage()
@@ -601,11 +607,11 @@ public final class MainActivity extends Activity {
         }, "overlay-launch").start();
     }
 
-    private void collectOverlayStatus(String packageName) {
+    private void collectOverlayStatus(String packageName, long delayMs) {
         new Thread(() -> {
             String details;
             try {
-                Thread.sleep(10000);
+                Thread.sleep(delayMs);
                 WirelessAdb.Result result = adb.executeRoot(AdbCommands.overlayStatus(packageName));
                 details = result.exitCode == 0
                         ? (result.output.trim().isEmpty() ? "No overlay messages yet." : result.output)

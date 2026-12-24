@@ -1,8 +1,8 @@
 # Universal LIB
 
 Universal LIB is an **experimental Quest FPS overlay** and rooted Android
-launcher. The launcher tries to start a selected game with the native overlay
-inside its process, without QuestPatcher or modifying the game's files.
+launcher. The launcher tries to start a selected game with an overlay inside
+its process, without QuestPatcher or modifying the game's files.
 
 > **Prototype:** The launcher has not been tested on a headset. The included
 > overlay has crashed Lethal Ape Redux and other games. This launcher does not
@@ -33,9 +33,11 @@ signed with a different key may require uninstalling this one before installing.
 
 - An arm64 Quest headset running Android 11 or later, with wireless debugging
   enabled and root available to its ADB shell (either already root or via `su`).
-- A game that permits mods and uses `libopenxr_loader.so`. Games using VrApi or
-  an incompatible OpenXR loader are not supported.
-- For the surface renderer, the runtime must support
+- A game that permits mods. Unity UI mode requires a compatible Unity IL2CPP
+  game that retains the needed Unity camera and legacy TextMesh APIs.
+- The OpenXR modes require `libopenxr_loader.so`. Games using VrApi or an
+  incompatible OpenXR loader are not supported by these modes.
+- For the OpenXR surface renderer, the runtime must support
   `XR_KHR_android_surface_swapchain`.
 
 The launcher bundles Frida's arm64 `frida-inject` 17.32.1 and does not require
@@ -50,7 +52,14 @@ can affect detection.
 
 ## Overlay
 
-The overlay is intended to show a head-locked FPS counter and an optional
+Unity UI mode creates a TextMesh attached to Unity's main camera and estimates
+FPS from the change in Unity's frame count over elapsed time. It does not use
+the OpenXR hooks or the native overlay library. It may not work if the game
+doesn't use IL2CPP, has stripped needed Unity APIs, has no main camera or uses
+an incompatible rendering setup. The Unity UI mode has not been tested on a
+headset and currently shows only FPS.
+
+The OpenXR overlay is intended to show a head-locked FPS counter and an optional
 status panel with frame time, estimated 1% low, graphics API, and error status.
 Numbers are colored relative to the reported headset refresh rate; 90 Hz is
 used if it cannot be obtained. The estimate uses up to 300 recent frames.
@@ -129,14 +138,18 @@ cmake -S . -B build -G Ninja \
 cmake --build build
 ```
 
-For the launcher, also install Java 17, Gradle 8.9, Android SDK platform 35 and
-build-tools 35.0.0, curl, xz and sha256sum. Fetch the pinned injector and
+For the launcher, also install Java 17, Gradle 8.9, Node.js, npm, Android SDK
+platform 35 and build-tools 35.0.0, curl, xz and sha256sum. Build the Unity
+script, fetch the pinned injector and
 licence texts and copy the native output into the generated asset directory:
 
 ```sh
 mkdir -p launcher/app/build/generated/jniLibs/arm64-v8a
 cp build/libuniversal_lib.so launcher/app/build/generated/jniLibs/arm64-v8a/
 bash launcher/prepare-frida.sh
+npm ci --prefix launcher/unity-overlay --ignore-scripts
+npm run build --prefix launcher/unity-overlay
+cp launcher/unity-overlay/node_modules/frida-il2cpp-bridge/LICENSE launcher/app/build/generated/overlay/IL2CPP-BRIDGE-LICENSE.txt
 gradle -p launcher --no-daemon assembleDebug
 ```
 
@@ -148,6 +161,8 @@ The injector is distributed by [Frida](https://frida.re/) under the
 [wxWindows Library Licence](https://github.com/frida/frida-core/blob/17.32.1/COPYING).
 The APK includes that notice and the LGPL 2.0 text; its corresponding Frida
 source is available at [frida-core 17.32.1](https://github.com/frida/frida-core/tree/17.32.1).
+The Unity script uses [frida-il2cpp-bridge 0.14.0](https://github.com/vfsfitvnm/frida-il2cpp-bridge/tree/v0.14.0)
+under the MIT license; its license is included in the APK.
 
 Wireless ADB uses vendored [LibADB Android 3.1.1](https://github.com/MuntashirAkon/libadb-android/tree/3.1.1)
 and [spake2-java 3.0.0](https://github.com/MuntashirAkon/spake2-java/tree/3.0.0).

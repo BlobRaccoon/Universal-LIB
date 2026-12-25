@@ -101,7 +101,7 @@ enum FrameReport : uint32_t {
     FirstCall = 1U << 0, InvalidArguments = 1U << 1, OtherSession = 1U << 2,
     HiddenSession = 1U << 3, DrawFailed = 1U << 4, NoLayers = 1U << 5,
     LayerLimit = 1U << 6, RuntimeLimit = 1U << 7, FirstDraw = 1U << 8,
-    EndFrameFailed = 1U << 9, PollFailed = 1U << 10
+    EndFrameFailed = 1U << 9, PollFailed = 1U << 10, EndFrameStatus = 1U << 11
 };
 
 bool first_frame_report(FrameReport reason) {
@@ -995,6 +995,9 @@ XrResult XRAPI_CALL hook_end_frame(XrSession session, const XrFrameEndInfo* endI
     }
     if (XR_FAILED(result)) {
         if (first_frame_report(EndFrameFailed)) log_xr("xrEndFrame", result);
+    } else if (result != XR_SUCCESS) {
+        if (first_frame_report(EndFrameStatus))
+            report("xrEndFrame returned XrResult=%d; overlay submission is unconfirmed", result);
     } else if (!gFirstFrameReported) {
         LOGI("Overlay quad layers submitted successfully");
         report("Overlay quad layers submitted successfully; headset visibility is unverified");

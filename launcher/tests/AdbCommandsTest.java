@@ -36,7 +36,7 @@ public final class AdbCommandsTest {
                 + "logcat() { printf '%s\\n' \"$*\"; };\n";
         shell = new ProcessBuilder("sh", "-c", fixture + command).start();
         output = new String(shell.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        if (shell.waitFor() != 0 || !output.equals("-d -t 200 --pid=123 -s UniversalLIB:V\n"))
+        if (shell.waitFor() != 0 || !output.equals("-d --pid=123 -s UniversalLIB:V\n"))
             throw new AssertionError("Incorrect overlay log request: " + output);
         shell = new ProcessBuilder("sh", "-c", "pidof() { return 1; };\n" + command).start();
         output = new String(shell.getInputStream().readAllBytes(), StandardCharsets.UTF_8);

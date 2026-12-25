@@ -49,7 +49,7 @@ const mesh = {
   },
 };
 const classes = {
-  'UnityEngine.Camera': { method() {
+  'UnityEngine.Camera': { tryMethod() { return null; }, method() {
     return { invoke() { return { asNullable() {
       return cameraId === null ? null : {
         handle: { toString() { return cameraId; } },

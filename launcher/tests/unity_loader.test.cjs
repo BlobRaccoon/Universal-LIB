@@ -15,6 +15,7 @@ async function main() {
   let ticks = 0;
   let released = 0;
   let fail = false;
+  const flags = [];
   const context = {
     rpc: { exports: {} },
     Module: { getGlobalExportByName: () => 'log' },
@@ -27,8 +28,8 @@ async function main() {
     setInterval: callback => { interval = callback; return 2; },
     clearInterval: id => { assert.equal(id, 2); clearedInterval = true; },
     Il2Cpp: {
-      perform: callback => Promise.resolve(callback()),
-      mainThread: { schedule: callback => Promise.resolve(callback()) },
+      // Managed calls are only safe on a thread that perform() has attached.
+      perform: (callback, flag) => { flags.push(flag); return Promise.resolve(callback()); },
       domain: { tryAssembly: () => ready },
     },
     createUnityOverlay: () => ({
@@ -48,6 +49,7 @@ async function main() {
   interval();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(ticks, 1);
+  assert.deepEqual(flags, ['main', 'main', 'main']);
   fail = true;
   interval();
   await new Promise(resolve => setImmediate(resolve));

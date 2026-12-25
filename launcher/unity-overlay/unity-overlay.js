@@ -24,7 +24,7 @@ rpc.exports = {
           const interval = setInterval(() => {
             if (pending || !active) return;
             pending = true;
-            Il2Cpp.mainThread.schedule(() => {
+            Il2Cpp.perform(() => {
               try {
                 if (!overlay) {
                   if (!Il2Cpp.domain.tryAssembly('UnityEngine.CoreModule') ||
@@ -45,7 +45,7 @@ rpc.exports = {
                   log('ERROR: Unity overlay cleanup failed: ' + cleanupError);
                 }
               }
-            }).catch(error => {
+            }, 'main').catch(error => {
               active = false;
               clearInterval(interval);
               clearTimeout(timeout);

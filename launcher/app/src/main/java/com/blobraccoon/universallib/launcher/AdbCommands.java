@@ -31,7 +31,7 @@ final class AdbCommands {
     static String overlayStatus(String packageName) {
         return "set -- $(pidof " + quote(packageName) + ")\n"
                 + "if [ \"$#\" -eq 0 ]; then echo 'Game process is not running.'; "
-                + "else logcat -d -t 200 --pid=\"$1\" -s UniversalLIB:V; fi";
+                + "else logcat -d --pid=\"$1\" -s UniversalLIB:V | tail -n 100; fi";
     }
 
     static String overlayStatusFile(String packageName) {

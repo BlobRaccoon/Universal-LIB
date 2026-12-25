@@ -19,6 +19,40 @@ export function createUnityOverlay(il2cpp, memory, log) {
   let previousTime = null;
   let waitingLogged = false;
 
+  function findCamera() {
+    const main = getCamera.invoke().asNullable();
+    if (main) return main;
+    // VR rigs often leave their camera untagged, so Camera.main is null.
+    const getAll = cameraClass.tryMethod('get_allCameras', 0);
+    if (!getAll) return null;
+    const all = getAll.invoke();
+    return all.length > 0 ? all.get(0).asNullable() : null;
+  }
+
+  function findFont() {
+    const attempts = [
+      () => fontClass.tryMethod('GetDefault', 0)?.invoke(),
+      () => builtin('LegacyRuntime.ttf'),
+      () => builtin('Arial.ttf'),
+      () => fontClass.tryMethod('CreateDynamicFontFromOSFont', 2)
+        ?.overload('System.String', 'System.Int32').invoke(il2cpp.string('Roboto'), 48),
+    ];
+    for (const attempt of attempts) {
+      try {
+        const font = attempt()?.asNullable();
+        if (font) return font;
+      } catch (error) {
+        log('Font fallback failed: ' + error);
+      }
+    }
+    return null;
+  }
+
+  function builtin(name) {
+    return core.class('UnityEngine.Resources').tryMethod('GetBuiltinResource', 2)
+      ?.invoke(fontClass.type.object, il2cpp.string(name));
+  }
+
   function vector(x, y, z) {
     const pointer = memory.alloc(12);
     pointer.writeFloat(x);
@@ -58,8 +92,7 @@ export function createUnityOverlay(il2cpp, memory, log) {
       if (mesh.isNull()) throw new Error('Unity did not create TextMesh');
       let font = mesh.method('get_font', 0).invoke().asNullable();
       if (!font) {
-        const getDefault = fontClass.tryMethod('GetDefault', 0);
-        if (getDefault) font = getDefault.invoke().asNullable();
+        font = findFont();
         if (!font) throw new Error('Unity has no available default TextMesh font');
         mesh.method('set_font', 1).invoke(font);
       }
@@ -89,7 +122,7 @@ export function createUnityOverlay(il2cpp, memory, log) {
   }
 
   function tick(now) {
-    const camera = getCamera.invoke().asNullable();
+    const camera = findCamera();
     if (!camera) {
       release();
       if (!waitingLogged) log('Waiting for Unity main camera');

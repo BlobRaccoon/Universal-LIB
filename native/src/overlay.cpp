@@ -63,6 +63,8 @@ bool gComboLatched = false;
 JavaVM* gJavaVm = nullptr;
 std::atomic<bool> gInstanceSeen{false};
 std::atomic<XrSessionState> gSessionState{XR_SESSION_STATE_UNKNOWN};
+std::atomic<uint64_t> gFrameCount{0};
+std::atomic<uint32_t> gFrameReports{0};
 bool gCounterHasImage = false;
 bool gPanelHasImage = false;
 std::atomic<GraphicsApi> gGraphicsApi{GraphicsApi::Unknown};
@@ -94,6 +96,46 @@ bool gPanelReady = false;
 bool gLayerLimitReported = false;
 bool gFirstFrameReported = false;
 bool gDrawFailureReported = false;
+
+enum FrameReport : uint32_t {
+    FirstCall = 1U << 0, InvalidArguments = 1U << 1, OtherSession = 1U << 2,
+    HiddenSession = 1U << 3, DrawFailed = 1U << 4, NoLayers = 1U << 5,
+    LayerLimit = 1U << 6, RuntimeLimit = 1U << 7, FirstDraw = 1U << 8,
+    EndFrameFailed = 1U << 9, PollFailed = 1U << 10
+};
+
+bool first_frame_report(FrameReport reason) {
+    return (gFrameReports.fetch_or(reason, std::memory_order_relaxed) & reason) == 0;
+}
+
+constexpr bool can_draw_session(XrSessionState state) {
+    return state == XR_SESSION_STATE_UNKNOWN || state == XR_SESSION_STATE_VISIBLE ||
+           state == XR_SESSION_STATE_FOCUSED;
+}
+
+static_assert(can_draw_session(XR_SESSION_STATE_UNKNOWN) &&
+              can_draw_session(XR_SESSION_STATE_VISIBLE) &&
+              can_draw_session(XR_SESSION_STATE_FOCUSED) &&
+              !can_draw_session(XR_SESSION_STATE_IDLE) &&
+              !can_draw_session(XR_SESSION_STATE_READY) &&
+              !can_draw_session(XR_SESSION_STATE_SYNCHRONIZED) &&
+              !can_draw_session(XR_SESSION_STATE_STOPPING) &&
+              !can_draw_session(XR_SESSION_STATE_LOSS_PENDING) &&
+              !can_draw_session(XR_SESSION_STATE_EXITING), "Unexpected session-state filter");
+
+const char* session_state_name(XrSessionState state) {
+    switch (state) {
+        case XR_SESSION_STATE_IDLE: return "IDLE";
+        case XR_SESSION_STATE_READY: return "READY";
+        case XR_SESSION_STATE_SYNCHRONIZED: return "SYNCHRONIZED";
+        case XR_SESSION_STATE_VISIBLE: return "VISIBLE";
+        case XR_SESSION_STATE_FOCUSED: return "FOCUSED";
+        case XR_SESSION_STATE_STOPPING: return "STOPPING";
+        case XR_SESSION_STATE_LOSS_PENDING: return "LOSS PENDING";
+        case XR_SESSION_STATE_EXITING: return "EXITING";
+        default: return "UNKNOWN";
+    }
+}
 
 PFN_xrGetInstanceProcAddr gOriginalGipa = nullptr;
 PFN_xrCreateInstance gOriginalCreateInstance = nullptr;
@@ -293,9 +335,9 @@ void render_text_to_buffer(ANativeWindow_Buffer& buffer, bool detailed) {
         for (char* c = error; *c; ++c) {
             if (*c >= 'a' && *c <= 'z') *c = static_cast<char>(*c - 'a' + 'A');
         }
-        const int scale = 4;
+        const int scale = 3;
         constexpr int left = 24;
-        constexpr int rowGap = 48;
+        constexpr int rowGap = 35;
         draw_text(&buffer, left, 16, "UNIVERSAL LIB", scale, {255, 255, 255});
         std::snprintf(text, sizeof(text), "FPS %.1F", fps);
         draw_text(&buffer, left, 16 + rowGap, text, scale, rate_color(fps));
@@ -306,16 +348,20 @@ void render_text_to_buffer(ANativeWindow_Buffer& buffer, bool detailed) {
                   rate_color(static_cast<float>(low)));
         std::snprintf(text, sizeof(text), "GRAPHICS: %s", graphics);
         draw_text(&buffer, left, 16 + rowGap * 4, text, scale, {220, 230, 255});
-        const bool ready = gCounterReady && gPanelReady;
-        std::snprintf(text, sizeof(text), "STATUS: %s", ready ? "READY" : "OFF");
-        draw_text(&buffer, left, 16 + rowGap * 5, text, scale,
-                  ready ? Color{60, 230, 90} : Color{255, 65, 65});
+        std::snprintf(text, sizeof(text), "RENDERER: %s", gUseGles ? "GLES" : "SURFACE");
+        draw_text(&buffer, left, 16 + rowGap * 5, text, scale, {220, 230, 255});
+        std::snprintf(text, sizeof(text), "SESSION: %s",
+                      session_state_name(gSessionState.load(std::memory_order_relaxed)));
+        draw_text(&buffer, left, 16 + rowGap * 6, text, scale, {220, 230, 255});
+        std::snprintf(text, sizeof(text), "FRAMES: %llu",
+                      static_cast<unsigned long long>(gFrameCount.load(std::memory_order_relaxed)));
+        draw_text(&buffer, left, 16 + rowGap * 7, text, scale, {220, 230, 255});
         std::snprintf(text, sizeof(text), "ERROR: %.24s", error);
-        draw_text(&buffer, left, 16 + rowGap * 6, text, scale,
+        draw_text(&buffer, left, 16 + rowGap * 8, text, scale,
                   std::strcmp(error, "NONE") == 0 ? Color{180, 190, 200} : Color{255, 65, 65});
         if (std::strlen(error) > 24) {
             std::snprintf(text, sizeof(text), "%.31s", error + 24);
-            draw_text(&buffer, left, 16 + rowGap * 7, text, scale, {255, 65, 65});
+            draw_text(&buffer, left, 16 + rowGap * 9, text, scale, {255, 65, 65});
         }
     }
 }
@@ -332,8 +378,9 @@ bool draw_surface(ANativeWindow* window, bool detailed, char* failure, size_t fa
         return false;
     }
     if (buffer.format != WINDOW_FORMAT_RGBA_8888 && buffer.format != WINDOW_FORMAT_RGBX_8888) {
-        std::snprintf(failure, failureSize, "unsupported pixel format (%d)", buffer.format);
-        ANativeWindow_unlockAndPost(window);
+        const int postResult = ANativeWindow_unlockAndPost(window);
+        std::snprintf(failure, failureSize, "unsupported pixel format (%d), surface post=%d",
+                      buffer.format, postResult);
         return false;
     }
     render_text_to_buffer(buffer, detailed);
@@ -379,6 +426,7 @@ bool draw_overlay_if_due(char* failure, size_t failureSize) {
         if (result == GlesDrawResult::Drawn) {
             gCounterHasImage = true;
             gLastDrawNs = now;
+            if (first_frame_report(FirstDraw)) report("First overlay draw succeeded");
         }
     }
     if (gVisible.load(std::memory_order_relaxed) && gPanelReady &&
@@ -504,11 +552,13 @@ bool create_surface_swapchain(XrSession session, uint32_t width, uint32_t height
     // The runtime owns the returned reference, so it is not deleted here.
     *window = ANativeWindow_fromSurface(env, surface);
     if (attached) gJavaVm->DetachCurrentThread();
-    if (!*window ||
-        ANativeWindow_setBuffersGeometry(*window, static_cast<int32_t>(width),
-                                         static_cast<int32_t>(height),
-                                         WINDOW_FORMAT_RGBA_8888) != 0) {
-        report("CANNOT RUN: could not configure %s Android surface", label);
+    const int geometry = *window
+        ? ANativeWindow_setBuffersGeometry(*window, static_cast<int32_t>(width),
+                                           static_cast<int32_t>(height), WINDOW_FORMAT_RGBA_8888)
+        : 0;
+    if (!*window || geometry != 0) {
+        report("CANNOT RUN: could not configure %s Android surface (window=%s, result=%d)",
+               label, *window ? "present" : "null", geometry);
         if (*window) {
             ANativeWindow_release(*window);
             *window = nullptr;
@@ -595,7 +645,6 @@ void create_overlay_resources(XrSession session) {
         destroy_overlay_resources();
         return;
     }
-    if (gPanelReady) clear_overlay_error();
     report("Overlay swapchains and view space ready");
 }
 
@@ -732,7 +781,7 @@ XrResult XRAPI_CALL hook_create_instance(const XrInstanceCreateInfo* createInfo,
         if (XR_FAILED(result)) result = gOriginalCreateInstance(createInfo, instance);
     }
     if (XR_FAILED(result)) {
-        report("Game's xrCreateInstance failed, XrResult=%d", result);
+        report("ERROR: game's xrCreateInstance failed, XrResult=%d", result);
         return result;
     }
     save_vm(createInfo);
@@ -792,6 +841,7 @@ XrResult XRAPI_CALL hook_create_session(XrInstance instance,
         return result;
     }
     gSessionState.store(XR_SESSION_STATE_UNKNOWN, std::memory_order_relaxed);
+    report("OpenXR session created; initial state UNKNOWN");
     gSession.store(*session, std::memory_order_relaxed);
     gFrameStats.reset();
     gPreviousDisplayTime = 0;
@@ -824,22 +874,37 @@ XrResult XRAPI_CALL hook_destroy_session(XrSession session) {
 
 XrResult XRAPI_CALL hook_poll_event(XrInstance instance, XrEventDataBuffer* event) {
     const XrResult result = gOriginalPollEvent(instance, event);
+    if (XR_FAILED(result) && first_frame_report(PollFailed)) log_xr("xrPollEvent", result);
     if (result == XR_SUCCESS && event && event->type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
         const auto* change = reinterpret_cast<const XrEventDataSessionStateChanged*>(event);
         if (change->session == gSession) {
-            gSessionState.store(change->state, std::memory_order_relaxed);
-            LOGI("OpenXR session state: %d", static_cast<int>(change->state));
+            const XrSessionState previous = gSessionState.exchange(change->state);
+            if (previous != change->state)
+                report("OpenXR session state: %s (%d)", session_state_name(change->state),
+                       static_cast<int>(change->state));
         }
     }
     return result;
 }
 
 XrResult XRAPI_CALL hook_end_frame(XrSession session, const XrFrameEndInfo* endInfo) {
-    if (!endInfo || !gOriginalEndFrame) return XR_ERROR_VALIDATION_FAILURE;
-    if (session != gSession) return gOriginalEndFrame(session, endInfo);
-    const XrSessionState state = gSessionState.load(std::memory_order_relaxed);
-    if (state != XR_SESSION_STATE_VISIBLE && state != XR_SESSION_STATE_FOCUSED)
+    gFrameCount.fetch_add(1, std::memory_order_relaxed);
+    if (first_frame_report(FirstCall)) report("First xrEndFrame call reached hook");
+    if (!endInfo || !gOriginalEndFrame) {
+        if (first_frame_report(InvalidArguments))
+            report("ERROR: xrEndFrame hook has missing frame info or original function");
+        return XR_ERROR_VALIDATION_FAILURE;
+    }
+    if (session != gSession) {
+        if (first_frame_report(OtherSession)) report("xrEndFrame skipped: different session");
         return gOriginalEndFrame(session, endInfo);
+    }
+    const XrSessionState state = gSessionState.load(std::memory_order_relaxed);
+    if (!can_draw_session(state)) {
+        if (first_frame_report(HiddenSession))
+            report("xrEndFrame skipped: session not visible (%s)", session_state_name(state));
+        return gOriginalEndFrame(session, endInfo);
+    }
     toggle_from_actions();
     if (endInfo->displayTime > 0 && gPreviousDisplayTime > 0 &&
         endInfo->displayTime > gPreviousDisplayTime) {
@@ -851,14 +916,14 @@ XrResult XRAPI_CALL hook_end_frame(XrSession session, const XrFrameEndInfo* endI
     char drawFailure[160] = {};
     if (!draw_overlay_if_due(drawFailure, sizeof(drawFailure))) {
         if (!gDrawFailureReported) {
-            report("ERROR: overlay draw failed; retrying: %s", drawFailure);
+            if (first_frame_report(DrawFailed))
+                report("ERROR: overlay draw failed; retrying: %s", drawFailure);
             gDrawFailureReported = true;
         }
         return gOriginalEndFrame(session, endInfo);
     }
     if (gDrawFailureReported && gCounterHasImage) {
         LOGI("Overlay drawing recovered");
-        if (gPanelReady) clear_overlay_error();
         gDrawFailureReported = false;
     }
     const bool panelVisible = gVisible.load(std::memory_order_relaxed) &&
@@ -866,10 +931,12 @@ XrResult XRAPI_CALL hook_end_frame(XrSession session, const XrFrameEndInfo* endI
     const uint32_t addedLayers = (gCounterReady && gCounterHasImage ? 1U : 0U) +
                                  (panelVisible ? 1U : 0U);
     if (addedLayers == 0) {
+        if (first_frame_report(NoLayers))
+            report("xrEndFrame skipped: no overlay image ready");
         return gOriginalEndFrame(session, endInfo);
     }
     if (endInfo->layerCount > kMaxLayers - addedLayers) {
-        if (!gLayerLimitReported) {
+        if (!gLayerLimitReported && first_frame_report(LayerLimit)) {
             report("CANNOT RUN: frame has no room for overlay quad layers");
             gLayerLimitReported = true;
         }
@@ -914,6 +981,8 @@ XrResult XRAPI_CALL hook_end_frame(XrSession session, const XrFrameEndInfo* endI
     modified.layers = layers.data();
     const XrResult result = gOriginalEndFrame(session, &modified);
     if (result == XR_ERROR_LAYER_LIMIT_EXCEEDED) {
+        if (first_frame_report(RuntimeLimit))
+            report("ERROR: runtime layer limit exceeded, XrResult=%d", result);
         // Too many layers in this frame only: drop ours and try again next frame.
         return gOriginalEndFrame(session, endInfo);
     }
@@ -924,8 +993,9 @@ XrResult XRAPI_CALL hook_end_frame(XrSession session, const XrFrameEndInfo* endI
         report("STOPPED: runtime rejected overlay layers, XrResult=%d", result);
         return gOriginalEndFrame(session, endInfo);
     }
-    if (XR_FAILED(result)) log_xr("xrEndFrame", result);
-    else if (!gFirstFrameReported) {
+    if (XR_FAILED(result)) {
+        if (first_frame_report(EndFrameFailed)) log_xr("xrEndFrame", result);
+    } else if (!gFirstFrameReported) {
         LOGI("Overlay quad layers submitted successfully");
         report("Overlay quad layers submitted successfully; headset visibility is unverified");
         gFirstFrameReported = true;

@@ -10,6 +10,7 @@
 #include <fstream>
 #include <mutex>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 namespace {
@@ -59,15 +60,17 @@ void report(const char* format, ...) {
         statusFd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0660);
     }
     if (statusFd >= 0) {
-        const size_t length = std::strlen(message);
-        const ssize_t written = write(statusFd, message, length);
-        if (written == static_cast<ssize_t>(length)) {
-            static constexpr char newline = '\n';
-            const ssize_t newlineWritten = write(statusFd, &newline, sizeof(newline));
-            if (newlineWritten != 1)
-                __android_log_print(ANDROID_LOG_ERROR, "UniversalLIB",
-                                    "Status file newline write failed: %d", errno);
-        } else {
+        timespec now{};
+        clock_gettime(CLOCK_REALTIME, &now);
+        tm local{};
+        localtime_r(&now.tv_sec, &local);
+        char line[448];
+        const int length = std::snprintf(line, sizeof(line),
+            "[%04d-%02d-%02d %02d:%02d:%02d.%03ld] %s\n",
+            local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour,
+            local.tm_min, local.tm_sec, now.tv_nsec / 1000000, message);
+        if (length < 0 || static_cast<size_t>(length) >= sizeof(line) ||
+            write(statusFd, line, static_cast<size_t>(length)) != length) {
             __android_log_print(ANDROID_LOG_ERROR, "UniversalLIB",
                                 "Status file write failed: %d", errno);
         }

@@ -11,8 +11,8 @@ its process, without QuestPatcher or modifying the game's files.
 
 ## Download and install
 
-1. Download `Universal-LIB-Launcher.apk` from the
-   [latest experimental launcher release](https://github.com/BlobRaccoon/Universal-LIB/releases).
+1. Download `Universal-LIB-Launcher-0.1.0-diagnostics.apk` from the
+   [experimental launcher release](https://github.com/BlobRaccoon/Universal-LIB/releases/tag/launcher-v0.1.0).
 2. Sideload the APK onto your Quest. It appears as **Universal LIB Launcher**
    in your installed apps.
 3. On Android 11 or later, open Android settings from the launcher. If an app
@@ -74,8 +74,8 @@ sessions use the surface renderer, not a dedicated Vulkan renderer. Neither
 path has been verified with this launcher on a headset.
 
 The launcher lets you choose automatic, Android surface, or GLES rendering
-before launching. The choice overrides `renderer` in the configuration file
-for that launch only; GLES requires an OpenGL ES game. These are experimental
+before launching. It writes that selection to the game's configuration file
+and uses it for the launch; GLES requires an OpenGL ES game. These are experimental
 OpenXR paths and may not work with every game.
 
 ### Configuration
@@ -105,10 +105,11 @@ storage and does not save the pairing code. Turn off wireless debugging when
 not in use. The ADB library's authors note it has not received a security audit.
 
 The launcher's status distinguishes a reported library load from a confirmed
-working overlay. Native modes poll the game's status file for up to 90 seconds
-after a reported load, stopping on an error or the first submitted overlay
-quad. Submission does not confirm that the headset displays the overlay. Unity
-mode collects recent log messages once.
+working overlay. Native modes continually poll the game's status file and show
+a live log and progress checklist, with copy and clear buttons. A timeout is
+shown after 90 seconds, but polling continues. Submission does not confirm
+that the headset displays the overlay. Unity mode collects recent log messages
+once and does not populate the native checklist.
 Use **Check root access** to check the ADB shell. An app's
 SukiSU grant does not guarantee that the ADB shell has root, and a successful
 connection alone does not grant root. The launcher checks its effective UID
@@ -124,8 +125,11 @@ The loader observer locates `xrGetInstanceProcAddr` through Frida even when
 Android linker namespaces hide it from the overlay library. Games using direct
 OpenXR exports may still be incompatible if those exports cannot be hooked.
 
-When available, the overlay writes `universal-lib-status.txt` in the same game
-files directory as the configuration and logs under the `UniversalLIB` tag.
+When available, the overlay writes timestamped `universal-lib-status.txt` in the
+same game files directory as the configuration and logs under the `UniversalLIB`
+tag. Before a native launch, the launcher archives the previous status file as
+`universal-lib-status.txt.history.*`; Clear log truncates the current file
+without deleting these archives. The live view displays the last 12,000 bytes.
 The absence of a file does not establish whether the game loaded the library.
 
 ## Building

@@ -52,6 +52,9 @@ public final class MainActivity extends Activity {
     private final AtomicInteger statusGeneration = new AtomicInteger();
     private final List<Game> games = new ArrayList<>();
     private TextView status;
+    private TextView overlayLog;
+    private TextView overlayChecklist;
+    private ScrollView overlayLogScroll;
     private Spinner selector;
     private Spinner overlayMethod;
     private Button launchButton;
@@ -210,6 +213,7 @@ public final class MainActivity extends Activity {
         overlayMethod.setMinimumHeight(dp(56));
         addSpaced(homePanel, overlayMethod, 8);
         TextView methodHelp = text("Unity UI needs a compatible IL2CPP game. "
+                + "Native selections are saved to the game's universal-lib.ini at launch. "
                 + "GLES only works with OpenGL ES games.", 14, MUTED);
         addSpaced(homePanel, methodHelp, 8);
 
@@ -238,6 +242,29 @@ public final class MainActivity extends Activity {
         status.setText(games.isEmpty() ? "No launchable games or apps found." : "Choose a game.");
         status.setTextIsSelectable(true);
         addSpaced(homePanel, status, 8);
+
+        TextView debugHeading = text("Native overlay diagnostics", 20, TEXT);
+        addSpaced(homePanel, debugHeading, 22);
+        overlayChecklist = text(AdbCommands.checklist("", false), 14, MUTED);
+        overlayChecklist.setTextIsSelectable(true);
+        addSpaced(homePanel, overlayChecklist, 8);
+        overlayLogScroll = new ScrollView(this);
+        overlayLog = text("Launch a native OpenXR mode to see the status log.", 14, MUTED);
+        overlayLog.setTextIsSelectable(true);
+        overlayLog.setPadding(dp(12), dp(12), dp(12), dp(12));
+        overlayLog.setBackgroundColor(Color.rgb(48, 48, 48));
+        overlayLogScroll.addView(overlayLog);
+        homePanel.addView(overlayLogScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(220)));
+        Button copyLog = button("Copy log");
+        copyLog.setOnClickListener(v -> {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(ClipData.newPlainText("Universal LIB log", overlayLog.getText()));
+        });
+        addSpaced(homePanel, copyLog, 8);
+        Button clearLog = button("Clear log");
+        clearLog.setOnClickListener(v -> clearNativeLog());
+        addSpaced(homePanel, clearLog, 8);
 
         toolsPanel = panel();
         content.addView(toolsPanel);
@@ -564,6 +591,8 @@ public final class MainActivity extends Activity {
         launchButton.setEnabled(false);
         stopButton.setEnabled(false);
         status.setText("Preparing prototype through wireless ADB.\n");
+        overlayLog.setText("Waiting for native overlay status.");
+        overlayChecklist.setText(AdbCommands.checklist("", false));
         new Thread(() -> {
             try {
                 File library = new File(getApplicationInfo().nativeLibraryDir, "libuniversal_lib.so");
@@ -572,9 +601,16 @@ public final class MainActivity extends Activity {
                     throw new IOException("Installed overlay library is missing.");
                 File script = copyAsset(unity ? "unity_overlay.js" : "load_overlay.js");
                 File injector = copyAsset("frida-inject");
+                if (!unity) {
+                    WirelessAdb.Result config = adb.executeRoot("set -eu\n" + ROOT_CHECK
+                            + AdbCommands.writeRenderer(game.packageName, renderer)
+                            + AdbCommands.archiveOverlayStatusFile(game.packageName));
+                    if (config.exitCode != 0)
+                        throw new IOException("Could not save renderer or archive status (exit "
+                                + config.exitCode + "): " + config.output);
+                }
                 String command =
                         "set -eu\n" + ROOT_CHECK
-                        + (unity ? "" : AdbCommands.clearOverlayStatusFile(game.packageName) + "\n")
                         + "dir=$(mktemp -d /data/local/tmp/universal-lib-launcher.XXXXXXXX)\n"
                         + "trap 'rm -f \"$dir/load_overlay.js\" \"$dir/frida-inject\"; rmdir \"$dir\"' EXIT\n"
                         + "chmod 0755 \"$dir\"\n"
@@ -605,16 +641,22 @@ public final class MainActivity extends Activity {
                             : "Launch or overlay loading was not confirmed. Exit " + exit
                             + ". The game may still be running; use Stop if needed.\n")
                             + message);
+                    if (!loaded && !unity)
+                        overlayChecklist.setText("First failed step: library load was not confirmed.\n"
+                                + AdbCommands.checklist("", false));
                     stopButton.setEnabled(launchedPackage != null);
                 });
-                if (loaded) {
-                    if (unity) collectOverlayStatus(game.packageName, 25000, generation);
-                    else pollNativeOverlayStatus(game.packageName, generation, adb);
-                }
+                if (unity && loaded) collectOverlayStatus(game.packageName, 25000, generation);
+                else if (!unity && attempted)
+                    pollNativeOverlayStatus(game.packageName, generation, adb, loaded);
             } catch (IOException | InterruptedException error) {
                 if (error instanceof InterruptedException) Thread.currentThread().interrupt();
-                runOnUiThread(() -> status.setText("ERROR: " + error.getMessage()
-                        + "\nThe game might still be running; reconnect and use Stop if needed."));
+                runOnUiThread(() -> {
+                    status.setText("ERROR: " + error.getMessage()
+                            + "\nThe game might still be running; reconnect and use Stop if needed.");
+                    overlayChecklist.setText("First failed step: launch preparation or injection: "
+                            + error.getMessage());
+                });
             } finally {
                 busy.set(false);
                 runOnUiThread(() -> launchButton.setEnabled(!games.isEmpty()));
@@ -622,7 +664,8 @@ public final class MainActivity extends Activity {
         }, "overlay-launch").start();
     }
 
-    private void pollNativeOverlayStatus(String packageName, int generation, WirelessAdb connection) {
+    private void pollNativeOverlayStatus(String packageName, int generation, WirelessAdb connection,
+                                         boolean loaded) {
         new Thread(() -> {
             long deadline = SystemClock.elapsedRealtime() + 90000;
             String details = "No overlay status yet.";
@@ -641,13 +684,23 @@ public final class MainActivity extends Activity {
                             : state == AdbCommands.OverlayState.ERROR
                             ? "Overlay reported an error; it may still recover."
                             : timedOut ? "Timed out waiting for overlay; visibility is unverified."
-                            : "Library loaded, waiting for overlay.";
-                    String current = heading + "\nOverlay status:\n" + details;
+                            : loaded ? "Library loaded, waiting for overlay."
+                            : "Library load was not confirmed; watching for status.";
+                    String current = heading;
+                    String log = details;
+                    String checklist = (!loaded && !details.contains("Universal LIB 1.1.0 loaded")
+                            ? "First failed step: library load was not confirmed.\n" : "")
+                            + AdbCommands.checklist(details, loaded);
                     runOnUiThread(() -> {
-                        if (generation == statusGeneration.get() && packageName.equals(launchedPackage))
+                        if (generation == statusGeneration.get() && packageName.equals(launchedPackage)) {
                             status.setText(current);
+                            if (!log.contentEquals(overlayLog.getText())) {
+                                overlayLog.setText(log);
+                                overlayLogScroll.post(() -> overlayLogScroll.fullScroll(View.FOCUS_DOWN));
+                            }
+                            overlayChecklist.setText(checklist);
+                        }
                     });
-                    if (state != AdbCommands.OverlayState.WAITING || timedOut) return;
                     Thread.sleep(2000);
                 }
             } catch (IOException | InterruptedException error) {
@@ -660,6 +713,37 @@ public final class MainActivity extends Activity {
                 });
             }
         }, "native-overlay-status").start();
+    }
+
+    private void clearNativeLog() {
+        if (busy.get()) {
+            status.setText("Wait for the current operation before clearing the log.");
+            return;
+        }
+        Game selected = (Game) selector.getSelectedItem();
+        String target = launchedPackage != null ? launchedPackage
+                : selected != null ? selected.packageName : null;
+        if (target == null || adb == null) {
+            status.setText("Select a game and connect wireless ADB before clearing the log.");
+            return;
+        }
+        WirelessAdb connection = adb;
+        new Thread(() -> {
+            try {
+                WirelessAdb.Result result = connection.executeRoot("set -eu\n" + ROOT_CHECK
+                        + AdbCommands.clearOverlayStatusFile(target));
+                runOnUiThread(() -> {
+                    if (result.exitCode == 0) {
+                        overlayLog.setText("Log cleared.");
+                        overlayChecklist.setText(AdbCommands.checklist("", false));
+                    } else status.setText("Could not clear log (exit " + result.exitCode
+                            + "): " + result.output);
+                });
+            } catch (IOException | InterruptedException error) {
+                if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+                runOnUiThread(() -> status.setText("Could not clear log: " + error.getMessage()));
+            }
+        }, "clear-overlay-log").start();
     }
 
     private void collectOverlayStatus(String packageName, long delayMs, int generation) {

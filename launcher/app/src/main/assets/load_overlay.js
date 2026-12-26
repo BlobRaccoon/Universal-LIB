@@ -15,6 +15,22 @@ rpc.exports = {
       const library = Module.load(parameters.library);
       const hook = new NativeFunction(library.getExportByName('ulib_hook_gipa'),
                                       'void', ['pointer']);
+      const hookExport = new NativeFunction(library.getExportByName('ulib_hook_export'),
+                                            'void', ['pointer', 'pointer']);
+      // Games may call these directly instead of asking xrGetInstanceProcAddr.
+      const exportNames = [
+        'xrCreateInstance',
+        'xrDestroyInstance',
+        'xrCreateSession',
+        'xrDestroySession',
+        'xrEndFrame',
+        'xrPollEvent',
+        'xrCreateAction',
+        'xrDestroyAction',
+        'xrSuggestInteractionProfileBindings',
+        'xrGetActionStateBoolean',
+        'xrGetActionStateFloat',
+      ];
       let done = false;
       Process.attachModuleObserver({
         onAdded(module) {
@@ -23,6 +39,11 @@ rpc.exports = {
           if (target) {
             done = true;
             hook(target);
+            for (const name of exportNames) {
+              const address = module.findExportByName(name);
+              if (!address) continue;
+              hookExport(Memory.allocUtf8String(name), address);
+            }
           }
         }
       });

@@ -10,6 +10,7 @@ function run(moduleLoad, parameters, setenvResult = 0, initiallyLoaded = []) {
   const messages = [];
   const calls = [];
   const hooks = [];
+  const exports = [];
   let observer;
   const context = {
     rpc: { exports: {} },
@@ -18,6 +19,8 @@ function run(moduleLoad, parameters, setenvResult = 0, initiallyLoaded = []) {
     NativeFunction: function (name) {
       if (name === 'setenv')
         return (...args) => { calls.push(args); return setenvResult; };
+      if (name === 'ulib_hook_export')
+        return (symbol, address) => exports.push([symbol, address]);
       assert.equal(name, 'ulib_hook_gipa');
       return target => hooks.push(target);
     },
@@ -31,32 +34,34 @@ function run(moduleLoad, parameters, setenvResult = 0, initiallyLoaded = []) {
     },
   };
   vm.runInNewContext(source, context);
-  return { messages, calls, hooks, add: module => observer.onAdded(module),
+  return { messages, calls, hooks, exports, add: module => observer.onAdded(module),
     init: () => context.rpc.exports.init('early', parameters) };
 }
 
 function library(path) {
   return { path, getExportByName: name => {
-    assert.equal(name, 'ulib_hook_gipa');
+    assert.match(name, /^ulib_hook_(gipa|export)$/);
     return name;
   } };
 }
 function loader(target) {
   return { name: 'libopenxr_loader.so', findExportByName: name => {
-    assert.equal(name, 'xrGetInstanceProcAddr');
-    return target;
+    if (name === 'xrGetInstanceProcAddr') return target;
+    return name === 'xrCreateInstance' ? 'create' : null;
   } };
 }
 
 const success = run(library, { library: '/test/overlay.so', renderer: 'surface' });
 success.init();
 assert.deepEqual(success.messages, ['Universal LIB loaded: /test/overlay.so']);
+assert.deepEqual(success.exports, []);
 assert.deepEqual(success.calls, [['UNIVERSAL_LIB_RENDERER', 'surface', 1]]);
 success.add({ name: 'other.so' });
 success.add(loader(null));
 success.add(loader('gipa'));
 success.add(loader('duplicate'));
 assert.deepEqual(success.hooks, ['gipa']);
+assert.deepEqual(success.exports, [['xrCreateInstance', 'create']]);
 const existing = run(library, { library: '/test/overlay.so', renderer: 'auto' }, 0,
                      [loader('already-loaded')]);
 existing.init();

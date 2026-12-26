@@ -1138,3 +1138,33 @@ void start_openxr_hooks() {
 extern "C" __attribute__((visibility("default"))) void ulib_hook_gipa(void* target) {
     if (gOpenXrEnabled.load(std::memory_order_acquire)) install_gipa_target(target);
 }
+
+// The Frida loader resolves exports from the game's linker namespace, which
+// dlsym() in this library cannot see.
+extern "C" __attribute__((visibility("default"))) void ulib_hook_export(const char* name,
+                                                                       void* target) {
+    if (!gOpenXrEnabled.load(std::memory_order_acquire) || !name || !target) return;
+    std::lock_guard<std::mutex> lock(gGipaHookMutex);
+#define HOOK_NAMED(symbol, hook, original) \
+    if (std::strcmp(name, #symbol) == 0) { \
+        if (original) return; \
+        if (DobbyHook(target, reinterpret_cast<void*>(hook), \
+                      reinterpret_cast<void**>(&original)) == 0) \
+            report("Hooked export %s", name); \
+        else \
+            report("ERROR: could not hook exported %s", name); \
+        return; \
+    }
+    HOOK_NAMED(xrCreateInstance, hook_create_instance, gOriginalCreateInstance)
+    HOOK_NAMED(xrDestroyInstance, hook_destroy_instance, gOriginalDestroyInstance)
+    HOOK_NAMED(xrCreateSession, hook_create_session, gOriginalCreateSession)
+    HOOK_NAMED(xrDestroySession, hook_destroy_session, gOriginalDestroySession)
+    HOOK_NAMED(xrEndFrame, hook_end_frame, gOriginalEndFrame)
+    HOOK_NAMED(xrPollEvent, hook_poll_event, gOriginalPollEvent)
+    HOOK_NAMED(xrCreateAction, hook_create_action, gOriginalCreateAction)
+    HOOK_NAMED(xrDestroyAction, hook_destroy_action, gOriginalDestroyAction)
+    HOOK_NAMED(xrSuggestInteractionProfileBindings, hook_suggest_bindings, gOriginalSuggestBindings)
+    HOOK_NAMED(xrGetActionStateBoolean, hook_get_action_boolean, gOriginalGetActionStateBoolean)
+    HOOK_NAMED(xrGetActionStateFloat, hook_get_action_float, gOriginalGetActionStateFloat)
+#undef HOOK_NAMED
+}
